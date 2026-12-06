@@ -1,6 +1,5 @@
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$SourceDir,
+    [string]$SourceDir = "",
 
     [string]$OutDir = ".\dist"
 )
@@ -8,6 +7,34 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+if (-not [string]::IsNullOrWhiteSpace($SourceDir)) {
+    $SourceDir = $SourceDir.Trim().Trim('"', "'").Trim()
+} else {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dialog.Description = 'Select the parent folder containing branch subfolders with .apk files'
+        $dialog.ShowNewFolderButton = $false
+        if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            $SourceDir = $dialog.SelectedPath
+        }
+    } catch {
+        # WinForms dialog unavailable in non-interactive/headless session
+    }
+
+    if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+        $entered = Read-Host 'Enter source folder path'
+        if (-not [string]::IsNullOrWhiteSpace($entered)) {
+            $SourceDir = $entered.Trim().Trim('"', "'").Trim()
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+        Write-Host "No folder selected. Exiting."
+        exit 0
+    }
+}
 
 function Get-NaturalSortKey {
     param([string]$Text)

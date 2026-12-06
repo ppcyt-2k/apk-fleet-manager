@@ -25,6 +25,8 @@ UI_PATH = BASE_DIR / "openUI.html"
 CACHE_DIR = BASE_DIR / "cache"
 
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 PKG_RE = re.compile(r"^[a-zA-Z0-9._]+$")
 MAX_LOGS = 200
 DEFAULT_TIMEOUT = 15
@@ -185,7 +187,36 @@ class FleetManager:
                 "branch": self.state.get("active_branch", ""),
                 "logs": list(self.logs),
                 "dry_run": self.dry_run,
+                "root": bool(shutil.which("su")),
             }
+
+    def get_config(self) -> Dict[str, Any]:
+        with self.lock:
+            return {
+                "github_repo": self._github_repo(),
+                "release_tag": self._release_tag(),
+                "use_su": bool(self.config.get("use_su", True)),
+                "verify_sha256": bool(self.config.get("verify_sha256", True)),
+            }
+
+    def update_config(self, body: Dict[str, Any]) -> Tuple[bool, str]:
+        repo = str(body.get("github_repo", self._github_repo())).strip()
+        tag = str(body.get("release_tag", self._release_tag())).strip()
+        if not REPO_RE.match(repo):
+            return False, "Invalid github_repo format (expected owner/repo)."
+        if not TAG_RE.match(tag):
+            return False, "Invalid release_tag format."
+
+        with self.lock:
+            self.config["github_repo"] = repo
+            self.config["release_tag"] = tag
+            if "use_su" in body:
+                self.config["use_su"] = bool(body["use_su"])
+            if "verify_sha256" in body:
+                self.config["verify_sha256"] = bool(body["verify_sha256"])
+            save_json_file(CONFIG_PATH, self.config)
+        self.add_log(f"Updated config: repo={repo}, tag={tag}")
+        return True, "Configuration saved."
 
     def _github_repo(self) -> str:
         return str(self.config.get("github_repo", "YOUR_USER/YOUR_REPO")).strip()
@@ -306,6 +337,7 @@ class FleetManager:
                 "pkg": pkg,
                 "apk": apk_name,
                 "installed": pkg in installed_pkgs,
+                "needs_update": False,
             }
             slots_by_id[sid] = entry
             result.append(entry)
@@ -320,6 +352,7 @@ class FleetManager:
                         "pkg": placeholder_pkg,
                         "apk": apk_name,
                         "installed": False,
+                        "needs_update": False,
                     }
                 )
 
@@ -356,6 +389,8 @@ class FleetManager:
                 self._action_clear_data(int(value))
             elif action_type == "uninstall_one":
                 self._action_uninstall_one(int(value))
+            elif action_type == "sync_desired":
+                self._action_sync_desired()
             else:
                 raise ValueError(f"Unknown action type: {action_type}")
         except Exception as exc:
@@ -564,6 +599,36 @@ class FleetManager:
             raise RuntimeError(f"pm uninstall failed: {err or out}")
         self.add_log(f"Uninstalled Slot #{slot_id} ({pkg}).")
 
+    def _action_sync_desired(self) -> None:
+        repo = self._github_repo()
+        if not repo or repo == "YOUR_USER/YOUR_REPO":
+            raise ValueError("github_repo is not configured.")
+
+        url = f"https://raw.githubusercontent.com/{repo}/main/desired_state.json"
+        self.set_progress(True, 15, "SYNCING desired_state.json")
+        req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            desired = json.loads(resp.read().decode("utf-8", errors="replace"))
+
+        target_branch = str(desired.get("branch", "")).strip()
+        revision = int(desired.get("revision", 0))
+        auto_update = bool(desired.get("auto_update_installed", True))
+        last_rev = int(self.state.get("last_sync_revision", 0))
+        active = self._active_branch()
+
+        if target_branch and (target_branch != active or revision > last_rev):
+            self._action_switch(target_branch)
+            if auto_update:
+                self._action_update_all()
+        elif revision > last_rev and auto_update:
+            self._action_update_all()
+        else:
+            self.add_log(f"Already up-to-date (revision={revision}, branch={active}).")
+
+        with self.lock:
+            self.state["last_sync_revision"] = revision
+            save_json_file(STATE_PATH, self.state)
+
 
 MANAGER = FleetManager()
 
@@ -612,12 +677,14 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
                     "active": MANAGER._active_branch(),
                 },
             )
+        elif route == "/api/config":
+            self._send_json(200, MANAGER.get_config())
         else:
             self._send_json(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
         route = self.path.split("?", 1)[0]
-        if route != "/api/action":
+        if route not in ("/api/action", "/api/config"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -627,6 +694,14 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             self._send_json(400, {"error": "Invalid JSON body"})
+            return
+
+        if route == "/api/config":
+            ok, msg = MANAGER.update_config(body)
+            if not ok:
+                self._send_json(400, {"error": msg})
+                return
+            self._send_json(200, {"ok": True, "message": msg})
             return
 
         action_type = body.get("type")

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="nebula">
+<html lang="vi" data-theme="nebula">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>APK Fleet Manager</title>
+    <title>Hỗ Trợ Setup Ugphone</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -11,7 +11,6 @@
         :root {
             --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Roboto', 'Segoe UI', system-ui, sans-serif;
             --font-mono: 'JetBrains Mono', 'Roboto Mono', Menlo, Monaco, Consolas, monospace;
-            --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
             --radius-xs: 6px;
             --radius-sm: 8px;
             --radius-md: 12px;
@@ -22,14 +21,13 @@
         html[data-theme="nebula"] {
             --bg-base: #0b0f19;
             --bg-surface: #111726;
-            --bg-card: rgba(18, 24, 38, 0.82);
-            --bg-card-hover: rgba(24, 32, 51, 0.94);
-            --bg-input: rgba(15, 20, 32, 0.9);
+            --bg-card: rgba(18, 24, 38, 0.84);
+            --bg-card-hover: rgba(24, 32, 51, 0.95);
+            --bg-input: rgba(15, 20, 32, 0.92);
             --text-title: #ffffff;
             --text-heading: #f1f5f9;
             --text-body: #cbd5e1;
             --text-muted: #94a3b8;
-            --text-dim: #64748b;
             --accent-primary: #6366f1;
             --accent-emerald: #10b981;
             --accent-cyan: #06b6d4;
@@ -38,6 +36,7 @@
             --border-hairline: rgba(255, 255, 255, 0.08);
             --border-card: rgba(255, 255, 255, 0.09);
             --border-installed: rgba(16, 185, 129, 0.38);
+            --border-update: rgba(245, 158, 11, 0.45);
             --btn-primary-bg: #4f46e5;
             --btn-primary-hover: #4338ca;
             --btn-emerald-bg: #059669;
@@ -51,14 +50,13 @@
         html[data-theme="emerald"] {
             --bg-base: #07120f;
             --bg-surface: #0c1f1a;
-            --bg-card: rgba(13, 33, 28, 0.84);
-            --bg-card-hover: rgba(18, 44, 37, 0.94);
-            --bg-input: rgba(9, 24, 20, 0.9);
+            --bg-card: rgba(13, 33, 28, 0.85);
+            --bg-card-hover: rgba(18, 44, 37, 0.95);
+            --bg-input: rgba(9, 24, 20, 0.92);
             --text-title: #ffffff;
             --text-heading: #ecfdf5;
             --text-body: #a7f3d0;
             --text-muted: #6ee7b7;
-            --text-dim: #34d399;
             --accent-primary: #10b981;
             --accent-emerald: #22c55e;
             --accent-cyan: #14b8a6;
@@ -67,6 +65,7 @@
             --border-hairline: rgba(16, 185, 129, 0.14);
             --border-card: rgba(16, 185, 129, 0.18);
             --border-installed: rgba(34, 197, 94, 0.45);
+            --border-update: rgba(234, 179, 8, 0.45);
             --btn-primary-bg: #059669;
             --btn-primary-hover: #047857;
             --btn-emerald-bg: #16a34a;
@@ -80,14 +79,13 @@
         html[data-theme="sunset"] {
             --bg-base: #150b12;
             --bg-surface: #21101b;
-            --bg-card: rgba(36, 18, 30, 0.84);
+            --bg-card: rgba(36, 18, 30, 0.85);
             --bg-card-hover: rgba(48, 24, 40, 0.95);
             --bg-input: rgba(26, 13, 22, 0.92);
             --text-title: #ffffff;
             --text-heading: #fff1f2;
             --text-body: #fecdd3;
             --text-muted: #fda4af;
-            --text-dim: #be6b7e;
             --accent-primary: #f43f5e;
             --accent-emerald: #10b981;
             --accent-cyan: #fb923c;
@@ -96,6 +94,7 @@
             --border-hairline: rgba(244, 63, 94, 0.15);
             --border-card: rgba(244, 63, 94, 0.18);
             --border-installed: rgba(16, 185, 129, 0.42);
+            --border-update: rgba(245, 158, 11, 0.45);
             --btn-primary-bg: #e11d48;
             --btn-primary-hover: #be123c;
             --btn-emerald-bg: #059669;
@@ -109,14 +108,13 @@
         html[data-theme="sapphire"] {
             --bg-base: #07101f;
             --bg-surface: #0d1a30;
-            --bg-card: rgba(14, 29, 52, 0.84);
+            --bg-card: rgba(14, 29, 52, 0.85);
             --bg-card-hover: rgba(20, 39, 68, 0.95);
             --bg-input: rgba(10, 21, 39, 0.92);
             --text-title: #ffffff;
             --text-heading: #eff6ff;
             --text-body: #bfdbfe;
             --text-muted: #93c5fd;
-            --text-dim: #60a5fa;
             --accent-primary: #3b82f6;
             --accent-emerald: #10b981;
             --accent-cyan: #06b6d4;
@@ -125,6 +123,7 @@
             --border-hairline: rgba(59, 130, 246, 0.15);
             --border-card: rgba(59, 130, 246, 0.18);
             --border-installed: rgba(16, 185, 129, 0.42);
+            --border-update: rgba(245, 158, 11, 0.45);
             --btn-primary-bg: #2563eb;
             --btn-primary-hover: #1d4ed8;
             --btn-emerald-bg: #059669;
@@ -138,14 +137,13 @@
         html[data-theme="light"] {
             --bg-base: #f1f5f9;
             --bg-surface: #ffffff;
-            --bg-card: rgba(255, 255, 255, 0.95);
+            --bg-card: rgba(255, 255, 255, 0.96);
             --bg-card-hover: #ffffff;
             --bg-input: #f8fafc;
             --text-title: #0f172a;
             --text-heading: #1e293b;
             --text-body: #334155;
             --text-muted: #64748b;
-            --text-dim: #94a3b8;
             --accent-primary: #4f46e5;
             --accent-emerald: #059669;
             --accent-cyan: #0284c7;
@@ -154,6 +152,7 @@
             --border-hairline: rgba(15, 23, 42, 0.08);
             --border-card: rgba(15, 23, 42, 0.1);
             --border-installed: rgba(5, 150, 105, 0.42);
+            --border-update: rgba(217, 119, 6, 0.45);
             --btn-primary-bg: #4f46e5;
             --btn-primary-hover: #4338ca;
             --btn-emerald-bg: #059669;
@@ -181,10 +180,10 @@
         .app-shell {
             max-width: 1240px;
             margin: 0 auto;
-            padding: 20px 18px 40px;
+            padding: 16px 14px 36px;
             display: flex;
             flex-direction: column;
-            gap: 18px;
+            gap: 16px;
         }
 
         .navbar {
@@ -192,26 +191,26 @@
             flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 14px;
-            padding: 16px 20px;
+            gap: 12px;
+            padding: 14px 18px;
             background: var(--bg-card);
             border: 1px solid var(--border-card);
             border-radius: var(--radius-lg);
             backdrop-filter: blur(12px);
         }
 
-        .brand-cluster { display: flex; align-items: center; gap: 14px; }
+        .brand-cluster { display: flex; align-items: center; gap: 12px; }
         .brand-icon {
-            width: 42px; height: 42px;
+            width: 40px; height: 40px;
             border-radius: var(--radius-md);
             background: linear-gradient(135deg, var(--accent-primary), var(--accent-cyan));
             color: #fff;
             display: grid; place-items: center;
             flex-shrink: 0;
         }
-        .brand-icon svg { width: 22px; height: 22px; }
+        .brand-icon svg { width: 21px; height: 21px; }
         .brand-meta h1 {
-            font-size: 18px; font-weight: 800; letter-spacing: 0.02em;
+            font-size: 16px; font-weight: 800; letter-spacing: 0.02em;
             color: var(--text-title); display: flex; align-items: center; gap: 8px;
         }
         .tag-pro {
@@ -223,57 +222,57 @@
         }
         .brand-meta p { font-size: 12px; color: var(--text-muted); }
 
-        .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
         .theme-switcher {
-            display: flex; flex-wrap: wrap; gap: 6px;
+            display: flex; flex-wrap: wrap; gap: 4px;
             padding: 4px; border-radius: var(--radius-pill);
             background: var(--bg-input); border: 1px solid var(--border-hairline);
         }
         .theme-pill {
-            display: inline-flex; align-items: center; gap: 6px;
+            display: inline-flex; align-items: center; gap: 5px;
             border: none; background: transparent; color: var(--text-muted);
             font-family: inherit; font-size: 11px; font-weight: 600;
-            padding: 5px 10px; border-radius: var(--radius-pill);
+            padding: 5px 9px; border-radius: var(--radius-pill);
             cursor: pointer; transition: all 0.2s ease;
         }
         .theme-pill.active { background: var(--bg-card-hover); color: var(--text-title); }
         .theme-dot { width: 8px; height: 8px; border-radius: 50%; }
 
-        .btn-refresh {
-            display: inline-flex; align-items: center; gap: 7px;
-            padding: 8px 14px; border-radius: var(--radius-sm);
+        .btn-nav {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 8px 12px; border-radius: var(--radius-sm);
             border: 1px solid var(--border-card);
             background: var(--bg-input); color: var(--text-heading);
-            font-family: inherit; font-size: 12px; font-weight: 700;
+            font-family: inherit; font-size: 11px; font-weight: 700;
             cursor: pointer; transition: 0.2s ease;
         }
-        .btn-refresh:hover { background: var(--bg-card-hover); }
-        .btn-refresh svg { width: 15px; height: 15px; }
-        .btn-refresh.spinning svg { animation: spin 0.7s linear infinite; }
+        .btn-nav:hover { background: var(--bg-card-hover); }
+        .btn-nav svg { width: 14px; height: 14px; }
+        .btn-nav.spinning svg { animation: spin 0.7s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
 
         .metrics-grid {
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 14px;
+            gap: 12px;
         }
         .metric-card {
             background: var(--bg-card);
             border: 1px solid var(--border-card);
             border-radius: var(--radius-md);
-            padding: 16px;
-            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            padding: 14px 16px;
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
         }
         .metric-data h4 {
             font-size: 11px; font-weight: 700; text-transform: uppercase;
-            letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 4px;
+            letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 4px;
         }
         .metric-val {
-            font-size: 18px; font-weight: 800; color: var(--text-title);
+            font-size: 16px; font-weight: 800; color: var(--text-title);
             word-break: break-word;
         }
         .metric-icon-wrap {
-            width: 38px; height: 38px; border-radius: var(--radius-sm);
+            width: 36px; height: 36px; border-radius: var(--radius-sm);
             display: grid; place-items: center; flex-shrink: 0;
             background: var(--bg-input); border: 1px solid var(--border-hairline);
         }
@@ -287,11 +286,11 @@
             background: var(--bg-card);
             border: 1px solid var(--border-card);
             border-radius: var(--radius-lg);
-            padding: 18px;
-            display: flex; flex-direction: column; gap: 16px;
+            padding: 16px;
+            display: flex; flex-direction: column; gap: 14px;
         }
         .panel-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-        .panel-header-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .panel-header-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
         .panel-header-title h2 { font-size: 15px; font-weight: 700; color: var(--text-title); }
         .badge-desc {
             font-family: var(--font-mono); font-size: 11px; font-weight: 600;
@@ -299,6 +298,18 @@
             background: var(--bg-input); border: 1px solid var(--border-hairline);
             color: var(--accent-cyan);
         }
+
+        .btn-sync {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 7px 12px; border-radius: var(--radius-sm);
+            border: 1px solid var(--border-card);
+            background: var(--bg-input); color: var(--accent-cyan);
+            font-family: inherit; font-size: 11px; font-weight: 700;
+            cursor: pointer; transition: 0.2s ease;
+        }
+        .btn-sync:hover:not(:disabled) { border-color: var(--accent-cyan); background: var(--bg-card-hover); }
+        .btn-sync:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-sync svg { width: 14px; height: 14px; }
 
         .progress-container {
             display: none; width: 100%; height: 8px;
@@ -315,26 +326,26 @@
         .actions-flow {
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 14px;
+            gap: 12px;
         }
         .action-box {
             background: var(--bg-input);
             border: 1px solid var(--border-hairline);
             border-radius: var(--radius-md);
-            padding: 16px;
-            display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+            padding: 14px;
+            display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
         }
         .action-box-info h3 {
-            font-size: 14px; font-weight: 700; color: var(--text-heading);
-            display: flex; align-items: center; gap: 8px; margin-bottom: 5px;
+            font-size: 13px; font-weight: 700; color: var(--text-heading);
+            margin-bottom: 4px;
         }
         .action-box-info p { font-size: 12px; color: var(--text-muted); }
         .action-controls-row { display: flex; align-items: center; gap: 8px; }
 
         .btn-ui {
-            display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
             border: none; border-radius: var(--radius-sm);
-            padding: 9px 14px; color: #fff;
+            padding: 9px 13px; color: #fff;
             font-family: inherit; font-size: 12px; font-weight: 700;
             cursor: pointer; transition: 0.2s ease; white-space: nowrap;
         }
@@ -361,7 +372,7 @@
         }
         .stepper-btn:hover { background: var(--bg-card-hover); }
         .stepper-input {
-            width: 44px; height: 34px; border: none; background: transparent;
+            width: 42px; height: 34px; border: none; background: transparent;
             color: var(--text-title); text-align: center;
             font-family: var(--font-mono); font-size: 13px; font-weight: 700;
             outline: none;
@@ -369,7 +380,7 @@
 
         .select-group { position: relative; flex: 1; min-width: 0; }
         .select-field {
-            width: 100%; height: 36px; padding: 0 30px 0 10px;
+            width: 100%; height: 36px; padding: 0 28px 0 10px;
             border-radius: var(--radius-sm);
             border: 1px solid var(--border-card);
             background: var(--bg-surface); color: var(--text-title);
@@ -382,17 +393,17 @@
         }
 
         .grid-controls-row {
-            display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
         }
         .filter-tabs {
-            display: inline-flex; gap: 6px; padding: 4px;
+            display: inline-flex; gap: 4px; padding: 4px;
             background: var(--bg-card); border: 1px solid var(--border-card);
             border-radius: var(--radius-md);
         }
         .tab-btn {
             border: none; background: transparent; color: var(--text-muted);
             font-family: inherit; font-size: 12px; font-weight: 700;
-            padding: 7px 12px; border-radius: var(--radius-sm);
+            padding: 7px 11px; border-radius: var(--radius-sm);
             display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
         }
         .tab-btn.active { background: var(--btn-primary-bg); color: #fff; }
@@ -404,7 +415,7 @@
 
         .search-bar-shell {
             position: relative; display: flex; align-items: center;
-            min-width: 260px; flex: 1; max-width: 380px;
+            min-width: 240px; flex: 1; max-width: 380px;
             background: var(--bg-card); border: 1px solid var(--border-card);
             border-radius: var(--radius-md); padding: 0 12px;
         }
@@ -422,18 +433,19 @@
 
         .clones-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-            gap: 14px;
+            grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+            gap: 12px;
         }
         .slot-card {
             background: var(--bg-card);
             border: 1px solid var(--border-card);
             border-radius: var(--radius-md);
-            padding: 15px;
-            display: flex; flex-direction: column; gap: 12px;
+            padding: 14px;
+            display: flex; flex-direction: column; gap: 10px;
             transition: border-color 0.2s ease, transform 0.2s ease;
         }
         .slot-card.installed { border-color: var(--border-installed); }
+        .slot-card.needs-update { border-color: var(--border-update); }
         .slot-card:hover { background: var(--bg-card-hover); transform: translateY(-1px); }
 
         .slot-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -443,6 +455,7 @@
             padding: 3px 8px; border-radius: var(--radius-pill);
         }
         .status-badge.online { background: rgba(16, 185, 129, 0.16); color: var(--accent-emerald); }
+        .status-badge.update { background: rgba(245, 158, 11, 0.18); color: var(--accent-amber); }
         .status-badge.offline { background: rgba(148, 163, 184, 0.14); color: var(--text-muted); }
 
         .pkg-row {
@@ -463,12 +476,14 @@
 
         .apk-meta {
             font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
+            display: flex; flex-direction: column; gap: 2px;
+        }
+        .apk-meta span {
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
+        .ver-diff { color: var(--accent-amber); font-weight: 600; }
 
-        .card-actions-grid {
-            display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
-        }
+        .card-actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
         .btn-card {
             display: inline-flex; align-items: center; justify-content: center; gap: 5px;
             padding: 8px 10px; border-radius: var(--radius-xs);
@@ -476,7 +491,6 @@
             background: var(--bg-input); color: var(--text-heading);
             font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
         }
-        .btn-card svg { width: 13px; height: 13px; }
         .btn-card.action-reinstall:hover:not(:disabled) { border-color: var(--accent-cyan); color: var(--accent-cyan); }
         .btn-card.action-clear:hover:not(:disabled) { border-color: var(--accent-amber); color: var(--accent-amber); }
         .btn-card.action-delete { grid-column: 1 / -1; color: var(--accent-rose); }
@@ -491,10 +505,9 @@
             cursor: pointer;
         }
         .btn-install-single:hover:not(:disabled) { background: var(--btn-primary-hover); }
-        .btn-install-single svg { width: 14px; height: 14px; }
 
         .empty-state-box {
-            grid-column: 1 / -1; text-align: center; padding: 36px 16px;
+            grid-column: 1 / -1; text-align: center; padding: 32px 16px;
             background: var(--bg-card); border: 1px dashed var(--border-card);
             border-radius: var(--radius-md); color: var(--text-muted);
         }
@@ -522,24 +535,25 @@
             padding: 4px 8px; border-radius: var(--radius-xs); cursor: pointer;
         }
         .terminal-body {
-            padding: 12px 16px; max-height: 220px; overflow-y: auto;
-            font-family: var(--font-mono); font-size: 12px;
+            padding: 12px 16px; max-height: 210px; overflow-y: auto;
+            font-family: var(--font-mono); font-size: 11px;
             display: flex; flex-direction: column; gap: 4px;
         }
         .log-entry { color: var(--text-body); word-break: break-word; }
         .log-prefix { color: var(--accent-cyan); margin-right: 6px; }
 
         .modal-overlay {
-            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68);
             display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
         }
         .modal-overlay.active { display: flex; }
         .modal-box {
-            width: 100%; max-width: 390px;
+            width: 100%; max-width: 420px;
             background: var(--bg-surface); border: 1px solid var(--border-card);
-            border-radius: var(--radius-lg); padding: 20px; text-align: center;
+            border-radius: var(--radius-lg); padding: 20px;
             display: flex; flex-direction: column; gap: 12px;
         }
+        .modal-box.center { text-align: center; }
         .modal-icon-badge {
             width: 44px; height: 44px; margin: 0 auto;
             border-radius: 50%; display: grid; place-items: center;
@@ -548,20 +562,36 @@
         .modal-icon-badge svg { width: 22px; height: 22px; }
         .modal-box h3 { font-size: 16px; color: var(--text-title); }
         .modal-box p { font-size: 13px; color: var(--text-muted); }
+
+        .form-group { display: flex; flex-direction: column; gap: 5px; text-align: left; }
+        .form-label { font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
+        .form-input {
+            width: 100%; padding: 9px 11px; border-radius: var(--radius-sm);
+            border: 1px solid var(--border-card);
+            background: var(--bg-input); color: var(--text-title);
+            font-family: var(--font-mono); font-size: 12px; outline: none;
+        }
+        .form-check {
+            display: flex; align-items: center; gap: 8px;
+            font-size: 12px; color: var(--text-body); cursor: pointer;
+        }
+        .form-check input { width: 16px; height: 16px; accent-color: var(--accent-primary); }
+
         .modal-actions { display: flex; gap: 10px; margin-top: 6px; }
         .modal-btn {
             flex: 1; padding: 10px; border-radius: var(--radius-sm);
-            border: 1px solid var(--border-card); font-family: inherit; font-weight: 700; cursor: pointer;
+            border: 1px solid var(--border-card); font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
         }
         .modal-btn.cancel { background: var(--bg-input); color: var(--text-heading); }
         .modal-btn.confirm-danger { background: var(--accent-rose); border-color: var(--accent-rose); color: #fff; }
+        .modal-btn.confirm-primary { background: var(--btn-primary-bg); border-color: var(--btn-primary-bg); color: #fff; }
 
         .toast-shelf {
-            position: fixed; bottom: 20px; right: 20px; z-index: 60;
-            display: flex; flex-direction: column; gap: 8px;
+            position: fixed; bottom: 18px; right: 16px; left: 16px; z-index: 60;
+            display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
         }
         .toast-msg {
-            min-width: 240px; max-width: 360px;
+            min-width: 220px; max-width: 360px; pointer-events: auto;
             padding: 10px 14px; border-radius: var(--radius-md);
             background: var(--bg-surface); border: 1px solid var(--border-card);
             color: var(--text-title); font-size: 12px; font-weight: 600;
@@ -578,7 +608,7 @@
             .actions-flow { grid-template-columns: 1fr; }
         }
         @media (max-width: 600px) {
-            .metrics-grid { grid-template-columns: 1fr; }
+            .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .search-bar-shell { max-width: none; width: 100%; }
         }
     </style>
@@ -595,37 +625,35 @@
                     </svg>
                 </div>
                 <div class="brand-meta">
-                    <h1>APK FLEET MANAGER <span class="tag-pro">V1</span></h1>
-                    <p>GitHub Release Distribution &amp; Local Slot Manager</p>
+                    <h1>HỖ TRỢ SETUP UGPHONE <span class="tag-pro">V2</span></h1>
+                    <p>Quản Lý &amp; Tự Động Cập Nhật Package APK</p>
                 </div>
             </div>
 
             <div class="nav-actions">
                 <div class="theme-switcher">
-                    <button class="theme-pill active" onclick="setTheme('nebula')" id="btnThemeNebula">
-                        <span class="theme-dot" style="background:#6366f1"></span> Nebula
-                    </button>
-                    <button class="theme-pill" onclick="setTheme('emerald')" id="btnThemeEmerald">
-                        <span class="theme-dot" style="background:#10b981"></span> Matrix
-                    </button>
-                    <button class="theme-pill" onclick="setTheme('sunset')" id="btnThemeSunset">
-                        <span class="theme-dot" style="background:#f43f5e"></span> Sunset
-                    </button>
-                    <button class="theme-pill" onclick="setTheme('sapphire')" id="btnThemeSapphire">
-                        <span class="theme-dot" style="background:#2563eb"></span> Cobalt
-                    </button>
-                    <button class="theme-pill" onclick="setTheme('light')" id="btnThemeLight">
-                        <span class="theme-dot" style="background:#f59e0b"></span> Light
-                    </button>
+                    <button class="theme-pill active" onclick="setTheme('nebula')" id="btnThemeNebula"><span class="theme-dot" style="background:#6366f1"></span> Nebula</button>
+                    <button class="theme-pill" onclick="setTheme('emerald')" id="btnThemeEmerald"><span class="theme-dot" style="background:#10b981"></span> Matrix</button>
+                    <button class="theme-pill" onclick="setTheme('sunset')" id="btnThemeSunset"><span class="theme-dot" style="background:#f43f5e"></span> Sunset</button>
+                    <button class="theme-pill" onclick="setTheme('sapphire')" id="btnThemeSapphire"><span class="theme-dot" style="background:#2563eb"></span> Cobalt</button>
+                    <button class="theme-pill" onclick="setTheme('light')" id="btnThemeLight"><span class="theme-dot" style="background:#f59e0b"></span> Light</button>
                 </div>
 
-                <button class="btn-refresh" onclick="triggerManualRefresh()" id="btnRefresh" title="Refresh Daemon Status">
+                <button class="btn-nav" onclick="openSettingsModal()" id="btnSettings" title="Cấu hình GitHub Repo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    </svg>
+                    <span>CÀI ĐẶT</span>
+                </button>
+
+                <button class="btn-nav" onclick="triggerManualRefresh()" id="btnRefresh" title="Làm mới trạng thái">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M23 4v6h-6"></path>
                         <path d="M1 20v-6h6"></path>
                         <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
                     </svg>
-                    <span>REFRESH</span>
+                    <span>LÀM MỚI</span>
                 </button>
             </div>
         </header>
@@ -633,8 +661,8 @@
         <section class="metrics-grid">
             <div class="metric-card accent-green">
                 <div class="metric-data">
-                    <h4>Daemon Status</h4>
-                    <div class="metric-val" id="statEngine">CONNECTING...</div>
+                    <h4>Trạng Thái</h4>
+                    <div class="metric-val" id="statEngine">ĐANG KẾT NỐI...</div>
                 </div>
                 <div class="metric-icon-wrap">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -646,8 +674,8 @@
 
             <div class="metric-card accent-purple">
                 <div class="metric-data">
-                    <h4>Active Branch</h4>
-                    <div class="metric-val" id="statBranch" style="font-size:15px;">-</div>
+                    <h4>Nhánh Hiện Tại</h4>
+                    <div class="metric-val" id="statBranch" style="font-size:14px;">-</div>
                 </div>
                 <div class="metric-icon-wrap">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -661,7 +689,7 @@
 
             <div class="metric-card accent-cyan">
                 <div class="metric-data">
-                    <h4>Installed Slots</h4>
+                    <h4>Đã Cài Đặt</h4>
                     <div class="metric-val" id="statActiveClones">0 / 0</div>
                 </div>
                 <div class="metric-icon-wrap">
@@ -675,7 +703,7 @@
 
             <div class="metric-card accent-amber">
                 <div class="metric-data">
-                    <h4>Available Slots</h4>
+                    <h4 id="statFourthLabel">Cần Cập Nhật / Trống</h4>
                     <div class="metric-val" id="statAvailableSlots">0</div>
                 </div>
                 <div class="metric-icon-wrap">
@@ -694,9 +722,15 @@
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="2.2">
                         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                     </svg>
-                    <h2>Fleet Command Operations</h2>
-                    <span class="badge-desc" id="statusMessage">READY</span>
+                    <h2>Bảng Điều Khiển Setup</h2>
+                    <span class="badge-desc" id="statusMessage">SẴN SÀNG</span>
                 </div>
+                <button class="btn-sync" onclick="syncDesired()" id="btnSync" title="Đồng bộ theo desired_state.json trên GitHub">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9"></path>
+                    </svg>
+                    SYNC CẤU HÌNH
+                </button>
             </div>
 
             <div class="progress-container" id="progressWrap">
@@ -706,8 +740,8 @@
             <div class="actions-flow">
                 <div class="action-box">
                     <div class="action-box-info">
-                        <h3>Fleet Synchronization</h3>
-                        <p>Re-install and update all currently installed slots from the active release branch.</p>
+                        <h3>Cập Nhật Toàn Bộ</h3>
+                        <p>Tự động cài đè và cập nhật toàn bộ các package đã cài theo nhánh hiện tại.</p>
                     </div>
                     <div class="action-controls-row">
                         <button class="btn-ui btn-emerald" onclick="updateAll()" id="btnUpdateAll">
@@ -716,15 +750,15 @@
                                 <polyline points="1 20 1 14 7 14"></polyline>
                                 <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
                             </svg>
-                            UPDATE ALL
+                            CẬP NHẬT TẤT CẢ
                         </button>
                     </div>
                 </div>
 
                 <div class="action-box">
                     <div class="action-box-info">
-                        <h3>Deploy Instances</h3>
-                        <p>Install the next available slots sequentially from the cached release archive.</p>
+                        <h3>Cài Thêm Slot</h3>
+                        <p>Cài đặt tuần tự các slot còn trống từ gói release đã tải về máy.</p>
                     </div>
                     <div class="action-controls-row">
                         <div class="stepper-group">
@@ -732,14 +766,14 @@
                             <input type="number" id="installQty" value="1" min="1" max="100" class="stepper-input">
                             <button type="button" class="stepper-btn" onclick="stepQty(1)">+</button>
                         </div>
-                        <button class="btn-ui btn-cyan" onclick="installMore()" id="btnInstallMore">DEPLOY</button>
+                        <button class="btn-ui btn-cyan" onclick="installMore()" id="btnInstallMore">CÀI THÊM</button>
                     </div>
                 </div>
 
                 <div class="action-box">
                     <div class="action-box-info">
-                        <h3>Switch Release Branch</h3>
-                        <p>Download, verify SHA-256, and extract a release ZIP from GitHub Releases.</p>
+                        <h3>Chọn Nhánh Release</h3>
+                        <p>Tải gói `.zip` từ GitHub Releases, kiểm tra SHA-256 và giải nén.</p>
                     </div>
                     <div class="action-controls-row">
                         <div class="select-group">
@@ -748,7 +782,7 @@
                                 <polyline points="6 9 12 15 18 9"></polyline>
                             </svg>
                         </div>
-                        <button class="btn-ui btn-primary" onclick="switchBranch()" id="btnSwitch">SWITCH</button>
+                        <button class="btn-ui btn-primary" onclick="switchBranch()" id="btnSwitch">TẢI &amp; CHUYỂN</button>
                     </div>
                 </div>
             </div>
@@ -756,15 +790,9 @@
 
         <section class="grid-controls-row">
             <div class="filter-tabs" id="filterTabsContainer">
-                <button class="tab-btn active" onclick="setFilter('all', this)">
-                    All Slots <span class="tab-badge" id="tabCountAll">0</span>
-                </button>
-                <button class="tab-btn" onclick="setFilter('installed', this)">
-                    Installed <span class="tab-badge" id="tabCountOnline">0</span>
-                </button>
-                <button class="tab-btn" onclick="setFilter('available', this)">
-                    Available <span class="tab-badge" id="tabCountAvailable">0</span>
-                </button>
+                <button class="tab-btn active" onclick="setFilter('all', this)">Tất cả <span class="tab-badge" id="tabCountAll">0</span></button>
+                <button class="tab-btn" onclick="setFilter('installed', this)">Đã cài <span class="tab-badge" id="tabCountOnline">0</span></button>
+                <button class="tab-btn" onclick="setFilter('available', this)">Chưa cài <span class="tab-badge" id="tabCountAvailable">0</span></button>
             </div>
 
             <div class="search-bar-shell">
@@ -772,8 +800,8 @@
                     <circle cx="11" cy="11" r="8"></circle>
                     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                 </svg>
-                <input type="text" id="searchInput" class="search-input-field" placeholder="Search by Slot ID, Package, or APK..." oninput="handleSearchInput()">
-                <button class="search-clear-btn" id="searchClearBtn" onclick="clearSearch()" title="Clear">
+                <input type="text" id="searchInput" class="search-input-field" placeholder="Tìm theo Slot, Package ID hoặc tên APK..." oninput="handleSearchInput()">
+                <button class="search-clear-btn" id="searchClearBtn" onclick="clearSearch()" title="Xóa tìm kiếm">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18"></line>
                         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -791,15 +819,16 @@
                     <span class="terminal-dot yellow"></span>
                     <span class="terminal-dot green"></span>
                 </div>
-                <div class="terminal-title">Console &amp; Daemon Telemetry</div>
-                <button class="terminal-clear-btn" onclick="clearLogs()">CLEAR</button>
+                <div class="terminal-title">Nhật Ký Hoạt Động (Logs)</div>
+                <button class="terminal-clear-btn" onclick="clearLogs()">XÓA LOG</button>
             </div>
             <div class="terminal-body" id="logsContainer"></div>
         </section>
     </div>
 
+    <!-- Confirm Modal -->
     <div class="modal-overlay" id="confirmModal">
-        <div class="modal-box">
+        <div class="modal-box center">
             <div class="modal-icon-badge">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
@@ -807,11 +836,39 @@
                     <line x1="12" y1="17" x2="12.01" y2="17"></line>
                 </svg>
             </div>
-            <h3 id="modalTitle">Confirm Operation</h3>
-            <p id="modalDesc">Are you sure you want to proceed?</p>
+            <h3 id="modalTitle">Xác nhận thao tác</h3>
+            <p id="modalDesc">Bạn có chắc muốn thực hiện thao tác này?</p>
             <div class="modal-actions">
-                <button class="modal-btn cancel" onclick="closeModal()">Cancel</button>
-                <button class="modal-btn confirm-danger" id="modalConfirmBtn">Proceed</button>
+                <button class="modal-btn cancel" onclick="closeModal()">Hủy</button>
+                <button class="modal-btn confirm-danger" id="modalConfirmBtn">Tiếp tục</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-overlay" id="settingsModal">
+        <div class="modal-box">
+            <h3>Cài Đặt Nguồn GitHub</h3>
+            <p>Thay đổi repository hoặc chế độ cài đặt trực tiếp trên app.</p>
+            <div class="form-group">
+                <label class="form-label" for="cfgRepo">GitHub Repo (user/repo)</label>
+                <input type="text" id="cfgRepo" class="form-input" placeholder="ppcyt-2k/apk-fleet-manager">
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="cfgTag">Release Tag</label>
+                <input type="text" id="cfgTag" class="form-input" placeholder="base-release">
+            </div>
+            <label class="form-check">
+                <input type="checkbox" id="cfgUseSu">
+                <span>Dùng quyền Root (su -c pm) để cài ngầm</span>
+            </label>
+            <label class="form-check">
+                <input type="checkbox" id="cfgVerifySha">
+                <span>Kiểm tra SHA-256 trước khi giải nén</span>
+            </label>
+            <div class="modal-actions">
+                <button class="modal-btn cancel" onclick="closeSettingsModal()">Đóng</button>
+                <button class="modal-btn confirm-primary" onclick="saveSettings()">Lưu Cấu Hình</button>
             </div>
         </div>
     </div>
@@ -851,8 +908,7 @@
 
         function stepQty(delta) {
             const input = document.getElementById('installQty');
-            const val = Math.max(1, Math.min(100, (parseInt(input.value, 10) || 1) + delta));
-            input.value = val;
+            input.value = Math.max(1, Math.min(100, (parseInt(input.value, 10) || 1) + delta));
         }
 
         function showToast(text, type = 'success') {
@@ -886,12 +942,12 @@
 
         function clearLogs() {
             document.getElementById('logsContainer').innerHTML = '';
-            addLocalLog('Console view cleared.');
+            addLocalLog('Đã xóa hiển thị log.');
         }
 
         function copyPkg(pkg) {
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(pkg).then(() => showToast(`Copied ${pkg}`, 'info'));
+                navigator.clipboard.writeText(pkg).then(() => showToast(`Đã copy: ${pkg}`, 'info'));
             } else {
                 showToast(pkg, 'info');
             }
@@ -915,6 +971,47 @@
             closeModal();
         });
 
+        async function openSettingsModal() {
+            try {
+                const res = await fetch('/api/config');
+                if (res.ok) {
+                    const cfg = await res.json();
+                    document.getElementById('cfgRepo').value = cfg.github_repo || '';
+                    document.getElementById('cfgTag').value = cfg.release_tag || 'base-release';
+                    document.getElementById('cfgUseSu').checked = cfg.use_su !== false;
+                    document.getElementById('cfgVerifySha').checked = cfg.verify_sha256 !== false;
+                }
+            } catch (e) {}
+            document.getElementById('settingsModal').classList.add('active');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settingsModal').classList.remove('active');
+        }
+
+        async function saveSettings() {
+            const payload = {
+                github_repo: document.getElementById('cfgRepo').value.trim(),
+                release_tag: document.getElementById('cfgTag').value.trim(),
+                use_su: document.getElementById('cfgUseSu').checked,
+                verify_sha256: document.getElementById('cfgVerifySha').checked
+            };
+            try {
+                const res = await fetch('/api/config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                closeSettingsModal();
+                showToast('Đã lưu cấu hình!', 'success');
+                await Promise.all([fetchStatus(), fetchBranches(), fetchClones()]);
+            } catch (e) {
+                showToast(e.message || 'Lỗi lưu cấu hình', 'error');
+            }
+        }
+
         function setFilter(filter, el) {
             currentFilter = filter;
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -936,16 +1033,24 @@
             input.focus();
         }
 
-        function updateUIState(working, progress, statusMsg, branch, dryRun) {
+        function updateUIState(working, progress, statusMsg, branch, statusObj) {
             isWorking = Boolean(working);
-            document.getElementById('statusMessage').innerText = statusMsg || 'READY';
+            document.getElementById('statusMessage').innerText = statusMsg || 'SẴN SÀNG';
             document.getElementById('statBranch').innerText = branch || '-';
 
             const engineEl = document.getElementById('statEngine');
-            if (dryRun === true) {
-                engineEl.innerText = 'DRY-RUN';
-            } else if (dryRun === false) {
-                engineEl.innerText = 'CONNECTED';
+            if (statusObj) {
+                if (statusObj.mode) {
+                    engineEl.innerText = statusObj.mode;
+                } else if (statusObj.dry_run === true) {
+                    engineEl.innerText = 'DRY-RUN';
+                } else if (statusObj.root === true) {
+                    engineEl.innerText = 'ROOT READY';
+                } else if (statusObj.root === false) {
+                    engineEl.innerText = 'NO-ROOT';
+                } else {
+                    engineEl.innerText = 'CONNECTED';
+                }
             }
 
             const pWrap = document.getElementById('progressWrap');
@@ -957,7 +1062,7 @@
                 pWrap.style.display = 'none';
                 pBar.style.width = '0%';
             }
-            document.querySelectorAll('.btn-ui, .btn-install-single, .btn-card').forEach(b => {
+            document.querySelectorAll('.btn-ui, .btn-install-single, .btn-card, .btn-sync').forEach(b => {
                 b.disabled = isWorking;
             });
         }
@@ -972,7 +1077,7 @@
                 const prevBranch = currentActiveBranch;
                 currentActiveBranch = data.branch || '';
 
-                updateUIState(data.working, data.progress, data.status, data.branch, data.dry_run);
+                updateUIState(data.working, data.progress, data.status, data.branch, data);
 
                 if (Array.isArray(data.logs)) {
                     const c = document.getElementById('logsContainer');
@@ -983,11 +1088,11 @@
                 if ((wasWorking && !data.working) || (prevBranch && data.branch && prevBranch !== data.branch)) {
                     await fetchClones();
                     await fetchBranches();
-                    showToast('Operation finished. Slot list updated.', 'success');
+                    showToast('Hoàn tất tác vụ! Đã cập nhật danh sách.', 'success');
                 }
             } catch (e) {
                 document.getElementById('statEngine').innerText = 'OFFLINE';
-                updateUIState(false, 0, 'SERVER OFFLINE', currentActiveBranch, null);
+                updateUIState(false, 0, 'MẤT KẾT NỐI', currentActiveBranch, null);
             }
         }
 
@@ -1036,9 +1141,11 @@
 
             const onlineCount = cloneData.filter(c => c.installed).length;
             const availableCount = cloneData.length - onlineCount;
+            const needsUpdateCount = cloneData.filter(c => c.needs_update).length;
 
             document.getElementById('statActiveClones').innerText = `${onlineCount} / ${cloneData.length}`;
-            document.getElementById('statAvailableSlots').innerText = String(availableCount);
+            document.getElementById('statFourthLabel').innerText = needsUpdateCount > 0 ? 'Cần Cập Nhật' : 'Slot Trống';
+            document.getElementById('statAvailableSlots').innerText = String(needsUpdateCount > 0 ? needsUpdateCount : availableCount);
             document.getElementById('tabCountAll').innerText = String(cloneData.length);
             document.getElementById('tabCountOnline').innerText = String(onlineCount);
             document.getElementById('tabCountAvailable').innerText = String(availableCount);
@@ -1052,36 +1159,53 @@
             });
 
             if (filtered.length === 0) {
-                container.innerHTML = '<div class="empty-state-box"><h4>No Matching Slots</h4><p>Adjust your filter, search query, or config.json slots.</p></div>';
+                container.innerHTML = '<div class="empty-state-box"><h4>Chưa có dữ liệu Slot</h4><p>Hãy chọn nhánh và bấm TẢI &amp; CHUYỂN để tải danh sách APK từ GitHub.</p></div>';
                 return;
             }
 
             container.innerHTML = filtered.map(c => {
-                const apkLabel = c.apk ? escapeHtml(c.apk) : 'No APK mapped (switch branch first)';
+                const apkLabel = c.apk ? escapeHtml(c.apk) : 'Chưa có file APK (hãy chọn nhánh trước)';
+                const verInfo = (c.installed_version || c.apk_version)
+                    ? `<span class="${c.needs_update ? 'ver-diff' : ''}">Phiên bản: ${escapeHtml(c.installed_version || 'chưa cài')} &rarr; ${escapeHtml(c.apk_version || '?')}</span>`
+                    : '';
+
+                let badgeClass = 'offline';
+                let badgeText = 'CHƯA CÀI';
+                if (c.needs_update) {
+                    badgeClass = 'update';
+                    badgeText = 'CẦN CẬP NHẬT';
+                } else if (c.installed) {
+                    badgeClass = 'online';
+                    badgeText = 'ĐÃ CÀI';
+                }
+
                 return `
-                    <div class="slot-card ${c.installed ? 'installed' : ''}">
+                    <div class="slot-card ${c.needs_update ? 'needs-update' : (c.installed ? 'installed' : '')}">
                         <div class="slot-header">
                             <div class="slot-id-title">Slot #${c.id}</div>
-                            <span class="status-badge ${c.installed ? 'online' : 'offline'}">${c.installed ? 'INSTALLED' : 'AVAILABLE'}</span>
+                            <span class="status-badge ${badgeClass}">${badgeText}</span>
                         </div>
                         <div class="pkg-row">
                             <span class="pkg-name" title="${escapeHtml(c.pkg)}">${escapeHtml(c.pkg)}</span>
-                            <button class="pkg-copy-btn" onclick="copyPkg('${escapeHtml(c.pkg)}')" title="Copy package ID">
+                            <button class="pkg-copy-btn" onclick="copyPkg('${escapeHtml(c.pkg)}')" title="Copy Package ID">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                                 </svg>
                             </button>
                         </div>
-                        <div class="apk-meta" title="${apkLabel}">APK: ${apkLabel}</div>
+                        <div class="apk-meta">
+                            <span title="${apkLabel}">APK: ${apkLabel}</span>
+                            ${verInfo}
+                        </div>
                         ${c.installed ? `
                             <div class="card-actions-grid">
-                                <button class="btn-card action-reinstall" onclick="triggerAction('install_one', ${c.id})" ${isWorking ? 'disabled' : ''}>RE-INSTALL</button>
-                                <button class="btn-card action-clear" onclick="confirmClearData(${c.id})" ${isWorking ? 'disabled' : ''}>CLEAR DATA</button>
-                                <button class="btn-card action-delete" onclick="confirmUninstall(${c.id})" ${isWorking ? 'disabled' : ''}>UNINSTALL</button>
+                                <button class="btn-card action-reinstall" onclick="triggerAction('install_one', ${c.id})" ${isWorking ? 'disabled' : ''}>CẬP NHẬT</button>
+                                <button class="btn-card action-clear" onclick="confirmClearData(${c.id})" ${isWorking ? 'disabled' : ''}>XÓA DỮ LIỆU</button>
+                                <button class="btn-card action-delete" onclick="confirmUninstall(${c.id})" ${isWorking ? 'disabled' : ''}>GỠ BỎ</button>
                             </div>
                         ` : `
-                            <button class="btn-install-single" onclick="triggerAction('install_one', ${c.id})" ${isWorking ? 'disabled' : ''}>INSTALL SLOT #${c.id}</button>
+                            <button class="btn-install-single" onclick="triggerAction('install_one', ${c.id})" ${isWorking ? 'disabled' : ''}>CÀI ĐẶT SLOT #${c.id}</button>
                         `}
                     </div>
                 `;
@@ -1090,23 +1214,24 @@
 
         function confirmUninstall(id) {
             openConfirmModal(
-                `Uninstall Slot #${id}?`,
-                `This will uninstall the package assigned to Slot #${id}.`,
-                'Uninstall',
+                `Gỡ bỏ Slot #${id}?`,
+                `Ứng dụng của Slot #${id} sẽ bị gỡ cài đặt khỏi thiết bị.`,
+                'Gỡ bỏ',
                 () => triggerAction('uninstall_one', id)
             );
         }
 
         function confirmClearData(id) {
             openConfirmModal(
-                `Clear Data for Slot #${id}?`,
-                `This will run pm clear on Slot #${id} while keeping the app installed.`,
-                'Clear Data',
+                `Xóa dữ liệu Slot #${id}?`,
+                `Xóa toàn bộ cache và dữ liệu ứng dụng (pm clear) nhưng giữ nguyên app đã cài.`,
+                'Xóa dữ liệu',
                 () => triggerAction('clear_data', id)
             );
         }
 
         function updateAll() { triggerAction('update_all', 0); }
+        function syncDesired() { triggerAction('sync_desired', 0); }
         function installMore() {
             const qty = parseInt(document.getElementById('installQty').value, 10) || 1;
             triggerAction('install_more', qty);
@@ -1114,7 +1239,7 @@
         function switchBranch() {
             const branch = document.getElementById('branchList').value;
             if (!branch) {
-                showToast('No branch available to switch.', 'error');
+                showToast('Chưa có nhánh nào để tải.', 'error');
                 return;
             }
             triggerAction('switch', branch);
@@ -1123,7 +1248,7 @@
         async function triggerAction(type, val) {
             if (isWorking) return;
             try {
-                updateUIState(true, 5, `DISPATCHING: ${type.toUpperCase()}`, currentActiveBranch, null);
+                updateUIState(true, 5, `ĐANG CHẠY: ${type.toUpperCase()}`, currentActiveBranch, null);
                 scheduleNextPoll();
 
                 const res = await fetch('/api/action', {
@@ -1135,11 +1260,11 @@
                 if (!res.ok) {
                     throw new Error(payload.error || `HTTP ${res.status}`);
                 }
-                showToast(`Task started: ${type.toUpperCase()}`, 'info');
+                showToast(`Đã bắt đầu: ${type.toUpperCase()}`, 'info');
             } catch (e) {
-                updateUIState(false, 0, 'READY', currentActiveBranch, null);
-                showToast(e.message || 'Action request failed', 'error');
-                addLocalLog(`Error: ${e.message}`);
+                updateUIState(false, 0, 'SẴN SÀNG', currentActiveBranch, null);
+                showToast(e.message || 'Gửi lệnh thất bại', 'error');
+                addLocalLog(`Lỗi: ${e.message}`);
             }
         }
 
