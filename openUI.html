@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="nebula">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>APK Fleet Manager</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Roboto', 'Segoe UI', system-ui, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Roboto Mono', Menlo, Monaco, Consolas, monospace;
+            --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+            --radius-xs: 6px;
+            --radius-sm: 8px;
+            --radius-md: 12px;
+            --radius-lg: 16px;
+            --radius-pill: 9999px;
+        }
+
+        html[data-theme="nebula"] {
+            --bg-base: #0b0f19;
+            --bg-surface: #111726;
+            --bg-card: rgba(18, 24, 38, 0.82);
+            --bg-card-hover: rgba(24, 32, 51, 0.94);
+            --bg-input: rgba(15, 20, 32, 0.9);
+            --text-title: #ffffff;
+            --text-heading: #f1f5f9;
+            --text-body: #cbd5e1;
+            --text-muted: #94a3b8;
+            --text-dim: #64748b;
+            --accent-primary: #6366f1;
+            --accent-emerald: #10b981;
+            --accent-cyan: #06b6d4;
+            --accent-amber: #f59e0b;
+            --accent-rose: #f43f5e;
+            --border-hairline: rgba(255, 255, 255, 0.08);
+            --border-card: rgba(255, 255, 255, 0.09);
+            --border-installed: rgba(16, 185, 129, 0.38);
+            --btn-primary-bg: #4f46e5;
+            --btn-primary-hover: #4338ca;
+            --btn-emerald-bg: #059669;
+            --btn-emerald-hover: #047857;
+            --btn-cyan-bg: #0284c7;
+            --btn-cyan-hover: #0369a1;
+            --ambient-a: rgba(99, 102, 241, 0.16);
+            --ambient-b: rgba(6, 182, 212, 0.12);
+        }
+
+        html[data-theme="emerald"] {
+            --bg-base: #07120f;
+            --bg-surface: #0c1f1a;
+            --bg-card: rgba(13, 33, 28, 0.84);
+            --bg-card-hover: rgba(18, 44, 37, 0.94);
+            --bg-input: rgba(9, 24, 20, 0.9);
+            --text-title: #ffffff;
+            --text-heading: #ecfdf5;
+            --text-body: #a7f3d0;
+            --text-muted: #6ee7b7;
+            --text-dim: #34d399;
+            --accent-primary: #10b981;
+            --accent-emerald: #22c55e;
+            --accent-cyan: #14b8a6;
+            --accent-amber: #eab308;
+            --accent-rose: #fb7185;
+            --border-hairline: rgba(16, 185, 129, 0.14);
+            --border-card: rgba(16, 185, 129, 0.18);
+            --border-installed: rgba(34, 197, 94, 0.45);
+            --btn-primary-bg: #059669;
+            --btn-primary-hover: #047857;
+            --btn-emerald-bg: #16a34a;
+            --btn-emerald-hover: #15803d;
+            --btn-cyan-bg: #0d9488;
+            --btn-cyan-hover: #0f766e;
+            --ambient-a: rgba(16, 185, 129, 0.16);
+            --ambient-b: rgba(20, 184, 166, 0.12);
+        }
+
+        html[data-theme="sunset"] {
+            --bg-base: #150b12;
+            --bg-surface: #21101b;
+            --bg-card: rgba(36, 18, 30, 0.84);
+            --bg-card-hover: rgba(48, 24, 40, 0.95);
+            --bg-input: rgba(26, 13, 22, 0.92);
+            --text-title: #ffffff;
+            --text-heading: #fff1f2;
+            --text-body: #fecdd3;
+            --text-muted: #fda4af;
+            --text-dim: #be6b7e;
+            --accent-primary: #f43f5e;
+            --accent-emerald: #10b981;
+            --accent-cyan: #fb923c;
+            --accent-amber: #f59e0b;
+            --accent-rose: #e11d48;
+            --border-hairline: rgba(244, 63, 94, 0.15);
+            --border-card: rgba(244, 63, 94, 0.18);
+            --border-installed: rgba(16, 185, 129, 0.42);
+            --btn-primary-bg: #e11d48;
+            --btn-primary-hover: #be123c;
+            --btn-emerald-bg: #059669;
+            --btn-emerald-hover: #047857;
+            --btn-cyan-bg: #ea580c;
+            --btn-cyan-hover: #c2410c;
+            --ambient-a: rgba(244, 63, 94, 0.18);
+            --ambient-b: rgba(251, 146, 60, 0.12);
+        }
+
+        html[data-theme="sapphire"] {
+            --bg-base: #07101f;
+            --bg-surface: #0d1a30;
+            --bg-card: rgba(14, 29, 52, 0.84);
+            --bg-card-hover: rgba(20, 39, 68, 0.95);
+            --bg-input: rgba(10, 21, 39, 0.92);
+            --text-title: #ffffff;
+            --text-heading: #eff6ff;
+            --text-body: #bfdbfe;
+            --text-muted: #93c5fd;
+            --text-dim: #60a5fa;
+            --accent-primary: #3b82f6;
+            --accent-emerald: #10b981;
+            --accent-cyan: #06b6d4;
+            --accent-amber: #f59e0b;
+            --accent-rose: #f43f5e;
+            --border-hairline: rgba(59, 130, 246, 0.15);
+            --border-card: rgba(59, 130, 246, 0.18);
+            --border-installed: rgba(16, 185, 129, 0.42);
+            --btn-primary-bg: #2563eb;
+            --btn-primary-hover: #1d4ed8;
+            --btn-emerald-bg: #059669;
+            --btn-emerald-hover: #047857;
+            --btn-cyan-bg: #0284c7;
+            --btn-cyan-hover: #0369a1;
+            --ambient-a: rgba(59, 130, 246, 0.18);
+            --ambient-b: rgba(6, 182, 212, 0.12);
+        }
+
+        html[data-theme="light"] {
+            --bg-base: #f1f5f9;
+            --bg-surface: #ffffff;
+            --bg-card: rgba(255, 255, 255, 0.95);
+            --bg-card-hover: #ffffff;
+            --bg-input: #f8fafc;
+            --text-title: #0f172a;
+            --text-heading: #1e293b;
+            --text-body: #334155;
+            --text-muted: #64748b;
+            --text-dim: #94a3b8;
+            --accent-primary: #4f46e5;
+            --accent-emerald: #059669;
+            --accent-cyan: #0284c7;
+            --accent-amber: #d97706;
+            --accent-rose: #e11d48;
+            --border-hairline: rgba(15, 23, 42, 0.08);
+            --border-card: rgba(15, 23, 42, 0.1);
+            --border-installed: rgba(5, 150, 105, 0.42);
+            --btn-primary-bg: #4f46e5;
+            --btn-primary-hover: #4338ca;
+            --btn-emerald-bg: #059669;
+            --btn-emerald-hover: #047857;
+            --btn-cyan-bg: #0284c7;
+            --btn-cyan-hover: #0369a1;
+            --ambient-a: rgba(79, 70, 229, 0.09);
+            --ambient-b: rgba(2, 132, 199, 0.07);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: var(--font-sans);
+            background-color: var(--bg-base);
+            background-image:
+                radial-gradient(60% 45% at 10% 0%, var(--ambient-a), transparent 70%),
+                radial-gradient(50% 40% at 90% 10%, var(--ambient-b), transparent 70%);
+            color: var(--text-body);
+            min-height: 100vh;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .app-shell {
+            max-width: 1240px;
+            margin: 0 auto;
+            padding: 20px 18px 40px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        .navbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 16px 20px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-lg);
+            backdrop-filter: blur(12px);
+        }
+
+        .brand-cluster { display: flex; align-items: center; gap: 14px; }
+        .brand-icon {
+            width: 42px; height: 42px;
+            border-radius: var(--radius-md);
+            background: linear-gradient(135deg, var(--accent-primary), var(--accent-cyan));
+            color: #fff;
+            display: grid; place-items: center;
+            flex-shrink: 0;
+        }
+        .brand-icon svg { width: 22px; height: 22px; }
+        .brand-meta h1 {
+            font-size: 18px; font-weight: 800; letter-spacing: 0.02em;
+            color: var(--text-title); display: flex; align-items: center; gap: 8px;
+        }
+        .tag-pro {
+            font-size: 10px; font-weight: 700; padding: 2px 7px;
+            border-radius: var(--radius-pill);
+            background: rgba(99, 102, 241, 0.2);
+            color: var(--accent-primary);
+            border: 1px solid var(--border-card);
+        }
+        .brand-meta p { font-size: 12px; color: var(--text-muted); }
+
+        .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .theme-switcher {
+            display: flex; flex-wrap: wrap; gap: 6px;
+            padding: 4px; border-radius: var(--radius-pill);
+            background: var(--bg-input); border: 1px solid var(--border-hairline);
+        }
+        .theme-pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            border: none; background: transparent; color: var(--text-muted);
+            font-family: inherit; font-size: 11px; font-weight: 600;
+            padding: 5px 10px; border-radius: var(--radius-pill);
+            cursor: pointer; transition: all 0.2s ease;
+        }
+        .theme-pill.active { background: var(--bg-card-hover); color: var(--text-title); }
+        .theme-dot { width: 8px; height: 8px; border-radius: 50%; }
+
+        .btn-refresh {
+            display: inline-flex; align-items: center; gap: 7px;
+            padding: 8px 14px; border-radius: var(--radius-sm);
+            border: 1px solid var(--border-card);
+            background: var(--bg-input); color: var(--text-heading);
+            font-family: inherit; font-size: 12px; font-weight: 700;
+            cursor: pointer; transition: 0.2s ease;
+        }
+        .btn-refresh:hover { background: var(--bg-card-hover); }
+        .btn-refresh svg { width: 15px; height: 15px; }
+        .btn-refresh.spinning svg { animation: spin 0.7s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 14px;
+        }
+        .metric-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-md);
+            padding: 16px;
+            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        }
+        .metric-data h4 {
+            font-size: 11px; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 4px;
+        }
+        .metric-val {
+            font-size: 18px; font-weight: 800; color: var(--text-title);
+            word-break: break-word;
+        }
+        .metric-icon-wrap {
+            width: 38px; height: 38px; border-radius: var(--radius-sm);
+            display: grid; place-items: center; flex-shrink: 0;
+            background: var(--bg-input); border: 1px solid var(--border-hairline);
+        }
+        .metric-icon-wrap svg { width: 18px; height: 18px; }
+        .accent-green .metric-val, .accent-green .metric-icon-wrap { color: var(--accent-emerald); }
+        .accent-purple .metric-val, .accent-purple .metric-icon-wrap { color: var(--accent-primary); }
+        .accent-cyan .metric-val, .accent-cyan .metric-icon-wrap { color: var(--accent-cyan); }
+        .accent-amber .metric-val, .accent-amber .metric-icon-wrap { color: var(--accent-amber); }
+
+        .dispatch-panel {
+            background: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-lg);
+            padding: 18px;
+            display: flex; flex-direction: column; gap: 16px;
+        }
+        .panel-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+        .panel-header-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .panel-header-title h2 { font-size: 15px; font-weight: 700; color: var(--text-title); }
+        .badge-desc {
+            font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+            padding: 3px 9px; border-radius: var(--radius-pill);
+            background: var(--bg-input); border: 1px solid var(--border-hairline);
+            color: var(--accent-cyan);
+        }
+
+        .progress-container {
+            display: none; width: 100%; height: 8px;
+            border-radius: var(--radius-pill);
+            background: var(--bg-input); overflow: hidden;
+            border: 1px solid var(--border-hairline);
+        }
+        .progress-bar-fill {
+            height: 100%; width: 0%;
+            background: linear-gradient(90deg, var(--accent-primary), var(--accent-cyan));
+            transition: width 0.25s ease;
+        }
+
+        .actions-flow {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
+        }
+        .action-box {
+            background: var(--bg-input);
+            border: 1px solid var(--border-hairline);
+            border-radius: var(--radius-md);
+            padding: 16px;
+            display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+        }
+        .action-box-info h3 {
+            font-size: 14px; font-weight: 700; color: var(--text-heading);
+            display: flex; align-items: center; gap: 8px; margin-bottom: 5px;
+        }
+        .action-box-info p { font-size: 12px; color: var(--text-muted); }
+        .action-controls-row { display: flex; align-items: center; gap: 8px; }
+
+        .btn-ui {
+            display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+            border: none; border-radius: var(--radius-sm);
+            padding: 9px 14px; color: #fff;
+            font-family: inherit; font-size: 12px; font-weight: 700;
+            cursor: pointer; transition: 0.2s ease; white-space: nowrap;
+        }
+        .btn-ui svg { width: 15px; height: 15px; }
+        .btn-ui:disabled, .btn-install-single:disabled, .btn-card:disabled {
+            opacity: 0.5; cursor: not-allowed;
+        }
+        .btn-emerald { background: var(--btn-emerald-bg); width: 100%; }
+        .btn-emerald:hover:not(:disabled) { background: var(--btn-emerald-hover); }
+        .btn-cyan { background: var(--btn-cyan-bg); flex: 1; }
+        .btn-cyan:hover:not(:disabled) { background: var(--btn-cyan-hover); }
+        .btn-primary { background: var(--btn-primary-bg); }
+        .btn-primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
+
+        .stepper-group {
+            display: inline-flex; align-items: center;
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-sm); overflow: hidden;
+            background: var(--bg-surface);
+        }
+        .stepper-btn {
+            width: 30px; height: 34px; border: none; background: transparent;
+            color: var(--text-heading); font-size: 16px; font-weight: 700; cursor: pointer;
+        }
+        .stepper-btn:hover { background: var(--bg-card-hover); }
+        .stepper-input {
+            width: 44px; height: 34px; border: none; background: transparent;
+            color: var(--text-title); text-align: center;
+            font-family: var(--font-mono); font-size: 13px; font-weight: 700;
+            outline: none;
+        }
+
+        .select-group { position: relative; flex: 1; min-width: 0; }
+        .select-field {
+            width: 100%; height: 36px; padding: 0 30px 0 10px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-card);
+            background: var(--bg-surface); color: var(--text-title);
+            font-family: inherit; font-size: 12px; font-weight: 600;
+            appearance: none; outline: none;
+        }
+        .select-group svg {
+            position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+            width: 14px; height: 14px; color: var(--text-muted); pointer-events: none;
+        }
+
+        .grid-controls-row {
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+        }
+        .filter-tabs {
+            display: inline-flex; gap: 6px; padding: 4px;
+            background: var(--bg-card); border: 1px solid var(--border-card);
+            border-radius: var(--radius-md);
+        }
+        .tab-btn {
+            border: none; background: transparent; color: var(--text-muted);
+            font-family: inherit; font-size: 12px; font-weight: 700;
+            padding: 7px 12px; border-radius: var(--radius-sm);
+            display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+        }
+        .tab-btn.active { background: var(--btn-primary-bg); color: #fff; }
+        .tab-badge {
+            font-family: var(--font-mono); font-size: 11px;
+            padding: 1px 6px; border-radius: var(--radius-pill);
+            background: rgba(255, 255, 255, 0.14);
+        }
+
+        .search-bar-shell {
+            position: relative; display: flex; align-items: center;
+            min-width: 260px; flex: 1; max-width: 380px;
+            background: var(--bg-card); border: 1px solid var(--border-card);
+            border-radius: var(--radius-md); padding: 0 12px;
+        }
+        .search-icon { width: 15px; height: 15px; color: var(--text-muted); flex-shrink: 0; }
+        .search-input-field {
+            width: 100%; border: none; background: transparent;
+            color: var(--text-title); font-family: inherit; font-size: 13px;
+            padding: 9px 8px; outline: none;
+        }
+        .search-clear-btn {
+            display: none; border: none; background: transparent;
+            color: var(--text-muted); cursor: pointer; padding: 2px;
+        }
+        .search-clear-btn svg { width: 14px; height: 14px; }
+
+        .clones-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+            gap: 14px;
+        }
+        .slot-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-md);
+            padding: 15px;
+            display: flex; flex-direction: column; gap: 12px;
+            transition: border-color 0.2s ease, transform 0.2s ease;
+        }
+        .slot-card.installed { border-color: var(--border-installed); }
+        .slot-card:hover { background: var(--bg-card-hover); transform: translateY(-1px); }
+
+        .slot-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .slot-id-title { font-size: 14px; font-weight: 800; color: var(--text-title); }
+        .status-badge {
+            font-size: 10px; font-weight: 700; text-transform: uppercase;
+            padding: 3px 8px; border-radius: var(--radius-pill);
+        }
+        .status-badge.online { background: rgba(16, 185, 129, 0.16); color: var(--accent-emerald); }
+        .status-badge.offline { background: rgba(148, 163, 184, 0.14); color: var(--text-muted); }
+
+        .pkg-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            padding: 7px 10px; border-radius: var(--radius-xs);
+            background: var(--bg-input); border: 1px solid var(--border-hairline);
+        }
+        .pkg-name {
+            font-family: var(--font-mono); font-size: 11px; color: var(--text-body);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .pkg-copy-btn {
+            border: none; background: transparent; color: var(--text-muted);
+            cursor: pointer; display: inline-flex; padding: 2px; flex-shrink: 0;
+        }
+        .pkg-copy-btn:hover { color: var(--text-title); }
+        .pkg-copy-btn svg { width: 14px; height: 14px; }
+
+        .apk-meta {
+            font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+
+        .card-actions-grid {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+        }
+        .btn-card {
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            padding: 8px 10px; border-radius: var(--radius-xs);
+            border: 1px solid var(--border-card);
+            background: var(--bg-input); color: var(--text-heading);
+            font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+        }
+        .btn-card svg { width: 13px; height: 13px; }
+        .btn-card.action-reinstall:hover:not(:disabled) { border-color: var(--accent-cyan); color: var(--accent-cyan); }
+        .btn-card.action-clear:hover:not(:disabled) { border-color: var(--accent-amber); color: var(--accent-amber); }
+        .btn-card.action-delete { grid-column: 1 / -1; color: var(--accent-rose); }
+        .btn-card.action-delete:hover:not(:disabled) { background: rgba(244, 63, 94, 0.14); border-color: var(--accent-rose); }
+
+        .btn-install-single {
+            width: 100%; padding: 9px 12px; border: none;
+            border-radius: var(--radius-sm);
+            background: var(--btn-primary-bg); color: #fff;
+            font-family: inherit; font-size: 12px; font-weight: 700;
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            cursor: pointer;
+        }
+        .btn-install-single:hover:not(:disabled) { background: var(--btn-primary-hover); }
+        .btn-install-single svg { width: 14px; height: 14px; }
+
+        .empty-state-box {
+            grid-column: 1 / -1; text-align: center; padding: 36px 16px;
+            background: var(--bg-card); border: 1px dashed var(--border-card);
+            border-radius: var(--radius-md); color: var(--text-muted);
+        }
+
+        .terminal-panel {
+            background: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+        }
+        .terminal-header {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 10px 16px; border-bottom: 1px solid var(--border-hairline);
+            background: var(--bg-input);
+        }
+        .terminal-dots { display: flex; gap: 6px; }
+        .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
+        .terminal-dot.red { background: #ef4444; }
+        .terminal-dot.yellow { background: #f59e0b; }
+        .terminal-dot.green { background: #10b981; }
+        .terminal-title { font-size: 12px; font-weight: 700; color: var(--text-muted); flex: 1; }
+        .terminal-clear-btn {
+            border: 1px solid var(--border-card); background: transparent;
+            color: var(--text-muted); font-family: inherit; font-size: 10px; font-weight: 700;
+            padding: 4px 8px; border-radius: var(--radius-xs); cursor: pointer;
+        }
+        .terminal-body {
+            padding: 12px 16px; max-height: 220px; overflow-y: auto;
+            font-family: var(--font-mono); font-size: 12px;
+            display: flex; flex-direction: column; gap: 4px;
+        }
+        .log-entry { color: var(--text-body); word-break: break-word; }
+        .log-prefix { color: var(--accent-cyan); margin-right: 6px; }
+
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+            display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+        }
+        .modal-overlay.active { display: flex; }
+        .modal-box {
+            width: 100%; max-width: 390px;
+            background: var(--bg-surface); border: 1px solid var(--border-card);
+            border-radius: var(--radius-lg); padding: 20px; text-align: center;
+            display: flex; flex-direction: column; gap: 12px;
+        }
+        .modal-icon-badge {
+            width: 44px; height: 44px; margin: 0 auto;
+            border-radius: 50%; display: grid; place-items: center;
+            background: rgba(244, 63, 94, 0.14); color: var(--accent-rose);
+        }
+        .modal-icon-badge svg { width: 22px; height: 22px; }
+        .modal-box h3 { font-size: 16px; color: var(--text-title); }
+        .modal-box p { font-size: 13px; color: var(--text-muted); }
+        .modal-actions { display: flex; gap: 10px; margin-top: 6px; }
+        .modal-btn {
+            flex: 1; padding: 10px; border-radius: var(--radius-sm);
+            border: 1px solid var(--border-card); font-family: inherit; font-weight: 700; cursor: pointer;
+        }
+        .modal-btn.cancel { background: var(--bg-input); color: var(--text-heading); }
+        .modal-btn.confirm-danger { background: var(--accent-rose); border-color: var(--accent-rose); color: #fff; }
+
+        .toast-shelf {
+            position: fixed; bottom: 20px; right: 20px; z-index: 60;
+            display: flex; flex-direction: column; gap: 8px;
+        }
+        .toast-msg {
+            min-width: 240px; max-width: 360px;
+            padding: 10px 14px; border-radius: var(--radius-md);
+            background: var(--bg-surface); border: 1px solid var(--border-card);
+            color: var(--text-title); font-size: 12px; font-weight: 600;
+            display: flex; align-items: center; gap: 9px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+        }
+        .toast-icon svg { width: 16px; height: 16px; }
+        .toast-success .toast-icon { color: var(--accent-emerald); }
+        .toast-info .toast-icon { color: var(--accent-cyan); }
+        .toast-error .toast-icon { color: var(--accent-rose); }
+
+        @media (max-width: 960px) {
+            .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .actions-flow { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 600px) {
+            .metrics-grid { grid-template-columns: 1fr; }
+            .search-bar-shell { max-width: none; width: 100%; }
+        }
+    </style>
+</head>
+<body>
+    <div class="app-shell">
+        <header class="navbar">
+            <div class="brand-cluster">
+                <div class="brand-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <polygon points="12 2 2 7 2 17 12 22 22 17 22 7 12 2"></polygon>
+                        <polyline points="2 7 12 12 22 7"></polyline>
+                        <polyline points="12 22 12 12"></polyline>
+                    </svg>
+                </div>
+                <div class="brand-meta">
+                    <h1>APK FLEET MANAGER <span class="tag-pro">V1</span></h1>
+                    <p>GitHub Release Distribution &amp; Local Slot Manager</p>
+                </div>
+            </div>
+
+            <div class="nav-actions">
+                <div class="theme-switcher">
+                    <button class="theme-pill active" onclick="setTheme('nebula')" id="btnThemeNebula">
+                        <span class="theme-dot" style="background:#6366f1"></span> Nebula
+                    </button>
+                    <button class="theme-pill" onclick="setTheme('emerald')" id="btnThemeEmerald">
+                        <span class="theme-dot" style="background:#10b981"></span> Matrix
+                    </button>
+                    <button class="theme-pill" onclick="setTheme('sunset')" id="btnThemeSunset">
+                        <span class="theme-dot" style="background:#f43f5e"></span> Sunset
+                    </button>
+                    <button class="theme-pill" onclick="setTheme('sapphire')" id="btnThemeSapphire">
+                        <span class="theme-dot" style="background:#2563eb"></span> Cobalt
+                    </button>
+                    <button class="theme-pill" onclick="setTheme('light')" id="btnThemeLight">
+                        <span class="theme-dot" style="background:#f59e0b"></span> Light
+                    </button>
+                </div>
+
+                <button class="btn-refresh" onclick="triggerManualRefresh()" id="btnRefresh" title="Refresh Daemon Status">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M23 4v6h-6"></path>
+                        <path d="M1 20v-6h6"></path>
+                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                    </svg>
+                    <span>REFRESH</span>
+                </button>
+            </div>
+        </header>
+
+        <section class="metrics-grid">
+            <div class="metric-card accent-green">
+                <div class="metric-data">
+                    <h4>Daemon Status</h4>
+                    <div class="metric-val" id="statEngine">CONNECTING...</div>
+                </div>
+                <div class="metric-icon-wrap">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="metric-card accent-purple">
+                <div class="metric-data">
+                    <h4>Active Branch</h4>
+                    <div class="metric-val" id="statBranch" style="font-size:15px;">-</div>
+                </div>
+                <div class="metric-icon-wrap">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="6" y1="3" x2="6" y2="15"></line>
+                        <circle cx="18" cy="6" r="3"></circle>
+                        <circle cx="6" cy="18" r="3"></circle>
+                        <path d="M18 9a9 9 0 0 1-9 9"></path>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="metric-card accent-cyan">
+                <div class="metric-data">
+                    <h4>Installed Slots</h4>
+                    <div class="metric-val" id="statActiveClones">0 / 0</div>
+                </div>
+                <div class="metric-icon-wrap">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                        <line x1="8" y1="21" x2="16" y2="21"></line>
+                        <line x1="12" y1="17" x2="12" y2="21"></line>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="metric-card accent-amber">
+                <div class="metric-data">
+                    <h4>Available Slots</h4>
+                    <div class="metric-val" id="statAvailableSlots">0</div>
+                </div>
+                <div class="metric-icon-wrap">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12" y2="16"></line>
+                        <line x1="8" y1="12" x2="16" y2="12"></line>
+                    </svg>
+                </div>
+            </div>
+        </section>
+
+        <section class="dispatch-panel">
+            <div class="panel-header">
+                <div class="panel-header-title">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="2.2">
+                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                    </svg>
+                    <h2>Fleet Command Operations</h2>
+                    <span class="badge-desc" id="statusMessage">READY</span>
+                </div>
+            </div>
+
+            <div class="progress-container" id="progressWrap">
+                <div class="progress-bar-fill" id="progressBar"></div>
+            </div>
+
+            <div class="actions-flow">
+                <div class="action-box">
+                    <div class="action-box-info">
+                        <h3>Fleet Synchronization</h3>
+                        <p>Re-install and update all currently installed slots from the active release branch.</p>
+                    </div>
+                    <div class="action-controls-row">
+                        <button class="btn-ui btn-emerald" onclick="updateAll()" id="btnUpdateAll">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="23 4 23 10 17 10"></polyline>
+                                <polyline points="1 20 1 14 7 14"></polyline>
+                                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                            </svg>
+                            UPDATE ALL
+                        </button>
+                    </div>
+                </div>
+
+                <div class="action-box">
+                    <div class="action-box-info">
+                        <h3>Deploy Instances</h3>
+                        <p>Install the next available slots sequentially from the cached release archive.</p>
+                    </div>
+                    <div class="action-controls-row">
+                        <div class="stepper-group">
+                            <button type="button" class="stepper-btn" onclick="stepQty(-1)">-</button>
+                            <input type="number" id="installQty" value="1" min="1" max="100" class="stepper-input">
+                            <button type="button" class="stepper-btn" onclick="stepQty(1)">+</button>
+                        </div>
+                        <button class="btn-ui btn-cyan" onclick="installMore()" id="btnInstallMore">DEPLOY</button>
+                    </div>
+                </div>
+
+                <div class="action-box">
+                    <div class="action-box-info">
+                        <h3>Switch Release Branch</h3>
+                        <p>Download, verify SHA-256, and extract a release ZIP from GitHub Releases.</p>
+                    </div>
+                    <div class="action-controls-row">
+                        <div class="select-group">
+                            <select id="branchList" class="select-field"></select>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="6 9 12 15 18 9"></polyline>
+                            </svg>
+                        </div>
+                        <button class="btn-ui btn-primary" onclick="switchBranch()" id="btnSwitch">SWITCH</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="grid-controls-row">
+            <div class="filter-tabs" id="filterTabsContainer">
+                <button class="tab-btn active" onclick="setFilter('all', this)">
+                    All Slots <span class="tab-badge" id="tabCountAll">0</span>
+                </button>
+                <button class="tab-btn" onclick="setFilter('installed', this)">
+                    Installed <span class="tab-badge" id="tabCountOnline">0</span>
+                </button>
+                <button class="tab-btn" onclick="setFilter('available', this)">
+                    Available <span class="tab-badge" id="tabCountAvailable">0</span>
+                </button>
+            </div>
+
+            <div class="search-bar-shell">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" id="searchInput" class="search-input-field" placeholder="Search by Slot ID, Package, or APK..." oninput="handleSearchInput()">
+                <button class="search-clear-btn" id="searchClearBtn" onclick="clearSearch()" title="Clear">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        </section>
+
+        <main class="clones-grid" id="clonesContainer"></main>
+
+        <section class="terminal-panel">
+            <div class="terminal-header">
+                <div class="terminal-dots">
+                    <span class="terminal-dot red"></span>
+                    <span class="terminal-dot yellow"></span>
+                    <span class="terminal-dot green"></span>
+                </div>
+                <div class="terminal-title">Console &amp; Daemon Telemetry</div>
+                <button class="terminal-clear-btn" onclick="clearLogs()">CLEAR</button>
+            </div>
+            <div class="terminal-body" id="logsContainer"></div>
+        </section>
+    </div>
+
+    <div class="modal-overlay" id="confirmModal">
+        <div class="modal-box">
+            <div class="modal-icon-badge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+            </div>
+            <h3 id="modalTitle">Confirm Operation</h3>
+            <p id="modalDesc">Are you sure you want to proceed?</p>
+            <div class="modal-actions">
+                <button class="modal-btn cancel" onclick="closeModal()">Cancel</button>
+                <button class="modal-btn confirm-danger" id="modalConfirmBtn">Proceed</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-shelf" id="toastShelf"></div>
+
+    <script>
+        let cloneData = [];
+        let isWorking = false;
+        let currentActiveBranch = '';
+        let pollingTimer = null;
+        let currentFilter = 'all';
+        let pendingConfirmAction = null;
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function setTheme(theme) {
+            document.documentElement.setAttribute('data-theme', theme);
+            document.querySelectorAll('.theme-pill').forEach(btn => btn.classList.remove('active'));
+            const map = {
+                nebula: 'btnThemeNebula',
+                emerald: 'btnThemeEmerald',
+                sunset: 'btnThemeSunset',
+                sapphire: 'btnThemeSapphire',
+                light: 'btnThemeLight'
+            };
+            document.getElementById(map[theme])?.classList.add('active');
+            try { localStorage.setItem('afm_theme', theme); } catch (e) {}
+        }
+
+        function stepQty(delta) {
+            const input = document.getElementById('installQty');
+            const val = Math.max(1, Math.min(100, (parseInt(input.value, 10) || 1) + delta));
+            input.value = val;
+        }
+
+        function showToast(text, type = 'success') {
+            const shelf = document.getElementById('toastShelf');
+            const toast = document.createElement('div');
+            toast.className = `toast-msg toast-${type}`;
+            const icons = {
+                success: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+                info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>',
+                error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+            };
+            toast.innerHTML = `<div class="toast-icon">${icons[type] || icons.info}</div><div>${escapeHtml(text)}</div>`;
+            shelf.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.25s ease';
+                setTimeout(() => toast.remove(), 250);
+            }, 3000);
+        }
+
+        function addLocalLog(msg) {
+            const container = document.getElementById('logsContainer');
+            const d = new Date();
+            const t = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+            const row = document.createElement('div');
+            row.className = 'log-entry';
+            row.innerHTML = `<span class="log-prefix">[${t}]</span><span>${escapeHtml(msg)}</span>`;
+            container.appendChild(row);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function clearLogs() {
+            document.getElementById('logsContainer').innerHTML = '';
+            addLocalLog('Console view cleared.');
+        }
+
+        function copyPkg(pkg) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(pkg).then(() => showToast(`Copied ${pkg}`, 'info'));
+            } else {
+                showToast(pkg, 'info');
+            }
+        }
+
+        function openConfirmModal(title, desc, btnText, onConfirm) {
+            document.getElementById('modalTitle').innerText = title;
+            document.getElementById('modalDesc').innerText = desc;
+            document.getElementById('modalConfirmBtn').innerText = btnText;
+            pendingConfirmAction = onConfirm;
+            document.getElementById('confirmModal').classList.add('active');
+        }
+
+        function closeModal() {
+            document.getElementById('confirmModal').classList.remove('active');
+            pendingConfirmAction = null;
+        }
+
+        document.getElementById('modalConfirmBtn').addEventListener('click', () => {
+            if (pendingConfirmAction) pendingConfirmAction();
+            closeModal();
+        });
+
+        function setFilter(filter, el) {
+            currentFilter = filter;
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            if (el) el.classList.add('active');
+            renderGrid();
+        }
+
+        function handleSearchInput() {
+            const val = document.getElementById('searchInput').value;
+            document.getElementById('searchClearBtn').style.display = val.length > 0 ? 'inline-flex' : 'none';
+            renderGrid();
+        }
+
+        function clearSearch() {
+            const input = document.getElementById('searchInput');
+            input.value = '';
+            document.getElementById('searchClearBtn').style.display = 'none';
+            renderGrid();
+            input.focus();
+        }
+
+        function updateUIState(working, progress, statusMsg, branch, dryRun) {
+            isWorking = Boolean(working);
+            document.getElementById('statusMessage').innerText = statusMsg || 'READY';
+            document.getElementById('statBranch').innerText = branch || '-';
+
+            const engineEl = document.getElementById('statEngine');
+            if (dryRun === true) {
+                engineEl.innerText = 'DRY-RUN';
+            } else if (dryRun === false) {
+                engineEl.innerText = 'CONNECTED';
+            }
+
+            const pWrap = document.getElementById('progressWrap');
+            const pBar = document.getElementById('progressBar');
+            if (isWorking) {
+                pWrap.style.display = 'block';
+                pBar.style.width = `${Math.min(100, Math.max(5, progress || 5))}%`;
+            } else {
+                pWrap.style.display = 'none';
+                pBar.style.width = '0%';
+            }
+            document.querySelectorAll('.btn-ui, .btn-install-single, .btn-card').forEach(b => {
+                b.disabled = isWorking;
+            });
+        }
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch('/api/status');
+                if (!res.ok) throw new Error('Status unavailable');
+                const data = await res.json();
+
+                const wasWorking = isWorking;
+                const prevBranch = currentActiveBranch;
+                currentActiveBranch = data.branch || '';
+
+                updateUIState(data.working, data.progress, data.status, data.branch, data.dry_run);
+
+                if (Array.isArray(data.logs)) {
+                    const c = document.getElementById('logsContainer');
+                    c.innerHTML = data.logs.map(l => `<div class="log-entry"><span class="log-prefix">&gt;</span><span>${escapeHtml(l)}</span></div>`).join('');
+                    c.scrollTop = c.scrollHeight;
+                }
+
+                if ((wasWorking && !data.working) || (prevBranch && data.branch && prevBranch !== data.branch)) {
+                    await fetchClones();
+                    await fetchBranches();
+                    showToast('Operation finished. Slot list updated.', 'success');
+                }
+            } catch (e) {
+                document.getElementById('statEngine').innerText = 'OFFLINE';
+                updateUIState(false, 0, 'SERVER OFFLINE', currentActiveBranch, null);
+            }
+        }
+
+        async function fetchClones() {
+            try {
+                const res = await fetch('/api/clones');
+                if (!res.ok) throw new Error('Clones API failed');
+                cloneData = await res.json();
+                renderGrid();
+            } catch (e) {
+                cloneData = [];
+                renderGrid();
+            }
+        }
+
+        async function fetchBranches() {
+            try {
+                const res = await fetch('/api/branches');
+                if (!res.ok) return;
+                const data = await res.json();
+                populateBranchSelect(data.branches || [], data.active || '');
+            } catch (e) {}
+        }
+
+        function populateBranchSelect(branches, activeId) {
+            const sel = document.getElementById('branchList');
+            if (!sel) return;
+            const prev = sel.value;
+            sel.innerHTML = branches.map(b => {
+                const id = typeof b === 'string' ? b : b.id;
+                const label = typeof b === 'string' ? b : (b.label || b.id);
+                return `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`;
+            }).join('');
+
+            const ids = branches.map(b => (typeof b === 'string' ? b : b.id));
+            if (activeId && ids.includes(activeId)) {
+                sel.value = activeId;
+            } else if (prev && ids.includes(prev)) {
+                sel.value = prev;
+            }
+        }
+
+        function renderGrid() {
+            const container = document.getElementById('clonesContainer');
+            const term = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+
+            const onlineCount = cloneData.filter(c => c.installed).length;
+            const availableCount = cloneData.length - onlineCount;
+
+            document.getElementById('statActiveClones').innerText = `${onlineCount} / ${cloneData.length}`;
+            document.getElementById('statAvailableSlots').innerText = String(availableCount);
+            document.getElementById('tabCountAll').innerText = String(cloneData.length);
+            document.getElementById('tabCountOnline').innerText = String(onlineCount);
+            document.getElementById('tabCountAvailable').innerText = String(availableCount);
+
+            const filtered = cloneData.filter(c => {
+                const hay = `${c.id} ${c.pkg} ${c.apk || ''}`.toLowerCase();
+                if (!hay.includes(term)) return false;
+                if (currentFilter === 'installed') return c.installed;
+                if (currentFilter === 'available') return !c.installed;
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = '<div class="empty-state-box"><h4>No Matching Slots</h4><p>Adjust your filter, search query, or config.json slots.</p></div>';
+                return;
+            }
+
+            container.innerHTML = filtered.map(c => {
+                const apkLabel = c.apk ? escapeHtml(c.apk) : 'No APK mapped (switch branch first)';
+                return `
+                    <div class="slot-card ${c.installed ? 'installed' : ''}">
+                        <div class="slot-header">
+                            <div class="slot-id-title">Slot #${c.id}</div>
+                            <span class="status-badge ${c.installed ? 'online' : 'offline'}">${c.installed ? 'INSTALLED' : 'AVAILABLE'}</span>
+                        </div>
+                        <div class="pkg-row">
+                            <span class="pkg-name" title="${escapeHtml(c.pkg)}">${escapeHtml(c.pkg)}</span>
+                            <button class="pkg-copy-btn" onclick="copyPkg('${escapeHtml(c.pkg)}')" title="Copy package ID">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="apk-meta" title="${apkLabel}">APK: ${apkLabel}</div>
+                        ${c.installed ? `
+                            <div class="card-actions-grid">
+                                <button class="btn-card action-reinstall" onclick="triggerAction('install_one', ${c.id})" ${isWorking ? 'disabled' : ''}>RE-INSTALL</button>
+                                <button class="btn-card action-clear" onclick="confirmClearData(${c.id})" ${isWorking ? 'disabled' : ''}>CLEAR DATA</button>
+                                <button class="btn-card action-delete" onclick="confirmUninstall(${c.id})" ${isWorking ? 'disabled' : ''}>UNINSTALL</button>
+                            </div>
+                        ` : `
+                            <button class="btn-install-single" onclick="triggerAction('install_one', ${c.id})" ${isWorking ? 'disabled' : ''}>INSTALL SLOT #${c.id}</button>
+                        `}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function confirmUninstall(id) {
+            openConfirmModal(
+                `Uninstall Slot #${id}?`,
+                `This will uninstall the package assigned to Slot #${id}.`,
+                'Uninstall',
+                () => triggerAction('uninstall_one', id)
+            );
+        }
+
+        function confirmClearData(id) {
+            openConfirmModal(
+                `Clear Data for Slot #${id}?`,
+                `This will run pm clear on Slot #${id} while keeping the app installed.`,
+                'Clear Data',
+                () => triggerAction('clear_data', id)
+            );
+        }
+
+        function updateAll() { triggerAction('update_all', 0); }
+        function installMore() {
+            const qty = parseInt(document.getElementById('installQty').value, 10) || 1;
+            triggerAction('install_more', qty);
+        }
+        function switchBranch() {
+            const branch = document.getElementById('branchList').value;
+            if (!branch) {
+                showToast('No branch available to switch.', 'error');
+                return;
+            }
+            triggerAction('switch', branch);
+        }
+
+        async function triggerAction(type, val) {
+            if (isWorking) return;
+            try {
+                updateUIState(true, 5, `DISPATCHING: ${type.toUpperCase()}`, currentActiveBranch, null);
+                scheduleNextPoll();
+
+                const res = await fetch('/api/action', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: type, value: val })
+                });
+                const payload = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    throw new Error(payload.error || `HTTP ${res.status}`);
+                }
+                showToast(`Task started: ${type.toUpperCase()}`, 'info');
+            } catch (e) {
+                updateUIState(false, 0, 'READY', currentActiveBranch, null);
+                showToast(e.message || 'Action request failed', 'error');
+                addLocalLog(`Error: ${e.message}`);
+            }
+        }
+
+        function triggerManualRefresh() {
+            const btn = document.getElementById('btnRefresh');
+            btn.classList.add('spinning');
+            Promise.all([fetchStatus(), fetchClones(), fetchBranches()]).finally(() => {
+                setTimeout(() => btn.classList.remove('spinning'), 450);
+            });
+        }
+
+        function scheduleNextPoll() {
+            clearTimeout(pollingTimer);
+            const interval = isWorking ? 1000 : 3000;
+            pollingTimer = setTimeout(async () => {
+                await fetchStatus();
+                scheduleNextPoll();
+            }, interval);
+        }
+
+        window.addEventListener('DOMContentLoaded', async () => {
+            try {
+                const savedTheme = localStorage.getItem('afm_theme');
+                if (savedTheme) setTheme(savedTheme);
+            } catch (e) {}
+
+            await fetchStatus();
+            await fetchClones();
+            await fetchBranches();
+            scheduleNextPoll();
+        });
+    </script>
+</body>
+</html>

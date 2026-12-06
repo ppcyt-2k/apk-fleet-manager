@@ -1,0 +1,15 @@
+{
+  "github_repo": "ppcyt-2k/apk-fleet-manager",
+  "release_tag": "base-release",
+  "host": "127.0.0.1",
+  "port": 8080,
+  "use_su": true,
+  "verify_sha256": true,
+  "slots": [
+    { "id": 1, "pkg": "com.example.app1" },
+    { "id": 2, "pkg": "com.example.app2" },
+    { "id": 3, "pkg": "com.example.app3" },
+    { "id": 4, "pkg": "com.example.app4" },
+    { "id": 5, "pkg": "com.example.app5" }
+  ]
+}
