@@ -1,0 +1,942 @@
+package com.ugphone.setuphelper;
+
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+public class SetupEngine {
+    private static SetupEngine instance;
+
+    private static final String PREFS_NAME = "htsu_prefs";
+    private static final String KEY_REPO = "github_repo";
+    private static final String KEY_TAG = "release_tag";
+    private static final String KEY_USE_SU = "use_su";
+    private static final String KEY_VERIFY_SHA = "verify_sha256";
+    private static final String KEY_ACTIVE_BRANCH = "active_branch";
+    private static final String KEY_LAST_REV = "last_sync_revision";
+
+    private static final String DEFAULT_REPO = "ppcyt-2k/apk-fleet-manager";
+    private static final String DEFAULT_TAG = "base-release";
+
+    private static final Pattern BRANCH_RE = Pattern.compile("^[A-Za-z0-9._-]+$");
+    private static final Pattern REPO_RE = Pattern.compile("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$");
+    private static final Pattern TAG_RE = Pattern.compile("^[A-Za-z0-9._-]+$");
+    private static final Pattern PKG_RE = Pattern.compile("^[a-zA-Z0-9._]+$");
+    private static final int MAX_LOGS = 200;
+
+    private final Context context;
+    private final SharedPreferences prefs;
+    private final File cacheRoot;
+    private final File branchesCacheFile;
+    private final Object lock = new Object();
+
+    private volatile boolean hasRoot = false;
+    private boolean working = false;
+    private int progress = 0;
+    private String statusMsg = "SẴN SÀNG";
+    private final List<String> logs = new ArrayList<>();
+
+    public static synchronized SetupEngine getInstance(Context ctx) {
+        if (instance == null) {
+            instance = new SetupEngine(ctx.getApplicationContext());
+        }
+        return instance;
+    }
+
+    private SetupEngine(Context ctx) {
+        this.context = ctx;
+        this.prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.cacheRoot = new File(ctx.getFilesDir(), "cache");
+        this.branchesCacheFile = new File(ctx.getFilesDir(), "branches.data");
+        if (!cacheRoot.exists()) {
+            cacheRoot.mkdirs();
+        }
+        addLog("Hỗ Trợ Setup Ugphone đã khởi động.");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                hasRoot = detectRoot();
+                addLog(hasRoot ? "Đã phát hiện quyền Root (su sẵn sàng)." : "Chạy chế độ Không Root (PackageInstaller).");
+            }
+        }).start();
+    }
+
+    private boolean detectRoot() {
+        try {
+            CmdResult res = execCmd(new String[]{"su", "-c", "id"}, 5000);
+            return res.exitCode == 0 && res.stdout.contains("uid=0");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public void addLog(String msg) {
+        String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        String line = "[" + time + "] " + msg;
+        synchronized (lock) {
+            logs.add(line);
+            while (logs.size() > MAX_LOGS) {
+                logs.remove(0);
+            }
+        }
+    }
+
+    private void setProgress(boolean isWorking, int pct, String msg) {
+        synchronized (lock) {
+            this.working = isWorking;
+            this.progress = Math.max(0, Math.min(100, pct));
+            this.statusMsg = msg;
+        }
+    }
+
+    private String getRepo() {
+        return prefs.getString(KEY_REPO, DEFAULT_REPO).trim();
+    }
+
+    private String getTag() {
+        return prefs.getString(KEY_TAG, DEFAULT_TAG).trim();
+    }
+
+    private boolean getUseSu() {
+        return prefs.getBoolean(KEY_USE_SU, true);
+    }
+
+    private boolean getVerifySha() {
+        return prefs.getBoolean(KEY_VERIFY_SHA, true);
+    }
+
+    private String getActiveBranch() {
+        return prefs.getString(KEY_ACTIVE_BRANCH, "").trim();
+    }
+
+    public String getStatusJson() throws Exception {
+        JSONObject obj = new JSONObject();
+        synchronized (lock) {
+            obj.put("working", working);
+            obj.put("progress", progress);
+            obj.put("status", statusMsg);
+            obj.put("branch", getActiveBranch());
+            obj.put("root", hasRoot);
+            obj.put("mode", hasRoot ? "ROOT READY" : "NO-ROOT");
+            JSONArray arr = new JSONArray();
+            for (String l : logs) {
+                arr.put(l);
+            }
+            obj.put("logs", arr);
+        }
+        return obj.toString();
+    }
+
+    public String getConfigJson() throws Exception {
+        JSONObject obj = new JSONObject();
+        obj.put("github_repo", getRepo());
+        obj.put("release_tag", getTag());
+        obj.put("use_su", getUseSu());
+        obj.put("verify_sha256", getVerifySha());
+        return obj.toString();
+    }
+
+    public synchronized String updateConfig(String jsonBody) throws Exception {
+        JSONObject req = new JSONObject(jsonBody);
+        String repo = req.optString("github_repo", getRepo()).trim();
+        String tag = req.optString("release_tag", getTag()).trim();
+        if (!REPO_RE.matcher(repo).matches()) {
+            throw new IllegalArgumentException("Định dạng github_repo không hợp lệ (ví dụ: user/repo).");
+        }
+        if (!TAG_RE.matcher(tag).matches()) {
+            throw new IllegalArgumentException("Định dạng release_tag không hợp lệ.");
+        }
+        SharedPreferences.Editor ed = prefs.edit();
+        ed.putString(KEY_REPO, repo);
+        ed.putString(KEY_TAG, tag);
+        if (req.has("use_su")) {
+            ed.putBoolean(KEY_USE_SU, req.getBoolean("use_su"));
+        }
+        if (req.has("verify_sha256")) {
+            ed.putBoolean(KEY_VERIFY_SHA, req.getBoolean("verify_sha256"));
+        }
+        ed.apply();
+        addLog("Đã cập nhật cấu hình: " + repo + " (" + tag + ")");
+        return "{\"ok\":true}";
+    }
+
+    public String getBranchesJson() throws Exception {
+        List<String[]> branches = fetchBranches();
+        String active = getActiveBranch();
+        if (active.isEmpty() && !branches.isEmpty()) {
+            active = branches.get(0)[0];
+        }
+        JSONObject out = new JSONObject();
+        JSONArray arr = new JSONArray();
+        for (String[] b : branches) {
+            JSONObject item = new JSONObject();
+            item.put("id", b[0]);
+            item.put("label", b[1]);
+            arr.put(item);
+        }
+        out.put("branches", arr);
+        out.put("active", active);
+        return out.toString();
+    }
+
+    private List<String[]> fetchBranches() {
+        String repo = getRepo();
+        if (REPO_RE.matcher(repo).matches()) {
+            String url = "https://raw.githubusercontent.com/" + repo + "/main/branches.data";
+            try {
+                String text = httpGetText(url, 5000);
+                List<String[]> parsed = parseBranchesText(text);
+                if (!parsed.isEmpty()) {
+                    writeTextFile(branchesCacheFile, text);
+                    return parsed;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (branchesCacheFile.exists()) {
+            try {
+                return parseBranchesText(readTextFile(branchesCacheFile));
+            } catch (Exception ignored) {
+            }
+        }
+        return new ArrayList<>();
+    }
+
+    private List<String[]> parseBranchesText(String text) {
+        List<String[]> list = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String id;
+            String label;
+            int eq = line.indexOf('=');
+            if (eq >= 0) {
+                id = line.substring(0, eq).trim();
+                label = line.substring(eq + 1).trim();
+                if (label.isEmpty()) label = id;
+            } else {
+                id = line;
+                label = line;
+            }
+            if (BRANCH_RE.matcher(id).matches() && seen.add(id)) {
+                list.add(new String[]{id, label});
+            }
+        }
+        return list;
+    }
+
+    private static class ApkSlotInfo {
+        int id;
+        String fileName;
+        String pkg;
+        String apkVersionName;
+        long apkVersionCode;
+        boolean installed;
+        String installedVersionName;
+        long installedVersionCode;
+        boolean needsUpdate;
+    }
+
+    private List<ApkSlotInfo> buildSlotList() {
+        List<ApkSlotInfo> slots = new ArrayList<>();
+        String branch = getActiveBranch();
+        if (branch.isEmpty() || !BRANCH_RE.matcher(branch).matches()) {
+            return slots;
+        }
+        File branchDir = new File(cacheRoot, branch);
+        if (!branchDir.isDirectory()) {
+            return slots;
+        }
+
+        LinkedHashMap<Integer, String> orderedFiles = new LinkedHashMap<>();
+        File manifestFile = new File(branchDir, "manifest.json");
+        if (manifestFile.isFile()) {
+            try {
+                JSONObject manifest = new JSONObject(readTextFile(manifestFile));
+                JSONArray arr = manifest.optJSONArray("slots");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject s = arr.getJSONObject(i);
+                        int sid = s.getInt("id");
+                        String fname = s.getString("file");
+                        if (new File(branchDir, fname).isFile()) {
+                            orderedFiles.put(sid, fname);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (orderedFiles.isEmpty()) {
+            File[] found = branchDir.listFiles();
+            List<String> apkNames = new ArrayList<>();
+            if (found != null) {
+                for (File f : found) {
+                    if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".apk")) {
+                        apkNames.add(f.getName());
+                    }
+                }
+            }
+            Collections.sort(apkNames, new Comparator<String>() {
+                @Override
+                public int compare(String a, String b) {
+                    return naturalCompare(a, b);
+                }
+            });
+            for (int i = 0; i < apkNames.size(); i++) {
+                orderedFiles.put(i + 1, apkNames.get(i));
+            }
+        }
+
+        Set<String> pmRootPkgs = null;
+        PackageManager pm = context.getPackageManager();
+
+        for (Map.Entry<Integer, String> entry : orderedFiles.entrySet()) {
+            ApkSlotInfo info = new ApkSlotInfo();
+            info.id = entry.getKey();
+            info.fileName = entry.getValue();
+            File apkFile = new File(branchDir, info.fileName);
+
+            PackageInfo archiveInfo = null;
+            try {
+                archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            } catch (Exception ignored) {
+            }
+
+            if (archiveInfo != null && archiveInfo.packageName != null) {
+                info.pkg = archiveInfo.packageName;
+                info.apkVersionName = archiveInfo.versionName != null ? archiveInfo.versionName : "";
+                info.apkVersionCode = getVersionCodeCompat(archiveInfo);
+            } else {
+                info.pkg = "slot." + info.id + ".unknown";
+                info.apkVersionName = "";
+                info.apkVersionCode = 0;
+            }
+
+            if (PKG_RE.matcher(info.pkg).matches() && !info.pkg.endsWith(".unknown")) {
+                try {
+                    PackageInfo inst = pm.getPackageInfo(info.pkg, 0);
+                    info.installed = true;
+                    info.installedVersionName = inst.versionName != null ? inst.versionName : "";
+                    info.installedVersionCode = getVersionCodeCompat(inst);
+                } catch (PackageManager.NameNotFoundException e) {
+                    if (hasRoot && getUseSu()) {
+                        if (pmRootPkgs == null) {
+                            pmRootPkgs = listRootPackages();
+                        }
+                        if (pmRootPkgs.contains(info.pkg)) {
+                            info.installed = true;
+                            info.installedVersionName = "?";
+                            info.installedVersionCode = 0;
+                        }
+                    }
+                }
+            }
+
+            info.needsUpdate = info.installed
+                    && info.apkVersionCode > 0
+                    && info.installedVersionCode > 0
+                    && info.apkVersionCode != info.installedVersionCode;
+
+            slots.add(info);
+        }
+        return slots;
+    }
+
+    @SuppressWarnings("deprecation")
+    private long getVersionCodeCompat(PackageInfo pi) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return pi.getLongVersionCode();
+        }
+        return pi.versionCode;
+    }
+
+    private Set<String> listRootPackages() {
+        Set<String> set = new HashSet<>();
+        try {
+            CmdResult res = execCmd(new String[]{"su", "-c", "pm list packages"}, 15000);
+            if (res.exitCode == 0) {
+                for (String line : res.stdout.split("\\r?\\n")) {
+                    String t = line.trim();
+                    if (t.startsWith("package:")) {
+                        set.add(t.substring("package:".length()).trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return set;
+    }
+
+    public String getClonesJson() throws Exception {
+        JSONArray arr = new JSONArray();
+        for (ApkSlotInfo s : buildSlotList()) {
+            JSONObject obj = new JSONObject();
+            obj.put("id", s.id);
+            obj.put("pkg", s.pkg);
+            obj.put("apk", s.fileName);
+            obj.put("installed", s.installed);
+            obj.put("apk_version", s.apkVersionName);
+            obj.put("installed_version", s.installedVersionName != null ? s.installedVersionName : "");
+            obj.put("needs_update", s.needsUpdate);
+            arr.put(obj);
+        }
+        return arr.toString();
+    }
+
+    public boolean startAction(final String type, final String value) {
+        synchronized (lock) {
+            if (working) {
+                return false;
+            }
+            working = true;
+            progress = 5;
+            statusMsg = "BẮT ĐẦU: " + type.toUpperCase(Locale.US);
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if ("switch".equals(type)) {
+                        actionSwitch(value);
+                    } else if ("install_one".equals(type)) {
+                        actionInstallOne(Integer.parseInt(value));
+                    } else if ("install_more".equals(type)) {
+                        actionInstallMore(Integer.parseInt(value));
+                    } else if ("update_all".equals(type)) {
+                        actionUpdateAll();
+                    } else if ("clear_data".equals(type)) {
+                        actionClearData(Integer.parseInt(value));
+                    } else if ("uninstall_one".equals(type)) {
+                        actionUninstallOne(Integer.parseInt(value));
+                    } else if ("sync_desired".equals(type)) {
+                        actionSyncDesired();
+                    } else {
+                        throw new IllegalArgumentException("Lệnh không hợp lệ: " + type);
+                    }
+                } catch (Exception e) {
+                    addLog("LỖI [" + type + "]: " + e.getMessage());
+                } finally {
+                    setProgress(false, 0, "SẴN SÀNG");
+                }
+            }
+        }).start();
+        return true;
+    }
+
+    private void actionSwitch(String branch) throws Exception {
+        if (!BRANCH_RE.matcher(branch).matches()) {
+            throw new IllegalArgumentException("Tên nhánh không hợp lệ: " + branch);
+        }
+        String repo = getRepo();
+        String tag = getTag();
+        String zipName = branch + ".zip";
+        String zipUrl = "https://github.com/" + repo + "/releases/download/" + tag + "/" + zipName;
+        File zipFile = new File(cacheRoot, zipName);
+        File extractDir = new File(cacheRoot, branch);
+
+        addLog("Đang tải " + zipName + " từ " + repo + " (" + tag + ")...");
+        setProgress(true, 10, "ĐANG TẢI " + branch);
+        downloadWithProgress(zipUrl, zipFile, branch);
+
+        if (getVerifySha()) {
+            setProgress(true, 75, "KIỂM TRA SHA-256");
+            Map<String, String> checksums = fetchChecksums(repo, tag);
+            String expected = checksums.get(zipName);
+            if (expected != null) {
+                String actual = computeSha256(zipFile);
+                if (!expected.equalsIgnoreCase(actual)) {
+                    zipFile.delete();
+                    throw new IOException("Sai mã SHA-256 cho " + zipName);
+                }
+                addLog("Đã xác thực SHA-256 cho " + zipName + ".");
+            } else {
+                addLog("Không tìm thấy checksum cho " + zipName + ", bỏ qua bước kiểm tra.");
+            }
+        }
+
+        setProgress(true, 85, "ĐANG GIẢI NÉN " + branch);
+        if (extractDir.exists()) {
+            deleteRecursive(extractDir);
+        }
+        int count = safeExtractZip(zipFile, extractDir);
+        zipFile.delete();
+
+        prefs.edit().putString(KEY_ACTIVE_BRANCH, branch).apply();
+        addLog("Đã chuyển sang nhánh '" + branch + "' (" + count + " file).");
+    }
+
+    private void actionInstallOne(int slotId) throws Exception {
+        ApkSlotInfo slot = findSlot(slotId);
+        setProgress(true, 35, "ĐANG CÀI SLOT #" + slotId);
+        installSlot(slot);
+        setProgress(true, 100, "ĐÃ CÀI SLOT #" + slotId);
+    }
+
+    private void actionInstallMore(int qty) throws Exception {
+        if (qty < 1) throw new IllegalArgumentException("Số lượng phải >= 1");
+        List<ApkSlotInfo> targets = new ArrayList<>();
+        for (ApkSlotInfo s : buildSlotList()) {
+            if (!s.installed) {
+                targets.add(s);
+                if (targets.size() >= qty) break;
+            }
+        }
+        if (targets.isEmpty()) {
+            addLog("Không còn slot nào chưa cài.");
+            return;
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            ApkSlotInfo s = targets.get(i);
+            int pct = 10 + (int) (((double) i / targets.size()) * 85);
+            setProgress(true, pct, "ĐANG CÀI " + (i + 1) + "/" + targets.size() + " (SLOT #" + s.id + ")");
+            installSlot(s);
+        }
+        addLog("Đã cài đặt xong " + targets.size() + " slot.");
+    }
+
+    private void actionUpdateAll() throws Exception {
+        List<ApkSlotInfo> targets = new ArrayList<>();
+        for (ApkSlotInfo s : buildSlotList()) {
+            if (s.installed) {
+                targets.add(s);
+            }
+        }
+        if (targets.isEmpty()) {
+            addLog("Chưa có ứng dụng nào trong nhánh đang cài trên máy để cập nhật.");
+            return;
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            ApkSlotInfo s = targets.get(i);
+            int pct = 10 + (int) (((double) i / targets.size()) * 85);
+            setProgress(true, pct, "ĐANG CẬP NHẬT " + (i + 1) + "/" + targets.size() + " (" + s.pkg + ")");
+            installSlot(s);
+        }
+        addLog("Đã cập nhật xong " + targets.size() + " package.");
+    }
+
+    private void actionClearData(int slotId) throws Exception {
+        ApkSlotInfo slot = findSlot(slotId);
+        if (!hasRoot || !getUseSu()) {
+            throw new IllegalStateException("Xóa dữ liệu tự động (pm clear) yêu cầu quyền Root.");
+        }
+        setProgress(true, 50, "ĐANG XÓA DỮ LIỆU #" + slotId);
+        CmdResult res = execCmd(new String[]{"su", "-c", "pm clear " + quoteArg(slot.pkg)}, 30000);
+        if (res.exitCode != 0) {
+            throw new IOException("pm clear lỗi: " + res.stderr + " " + res.stdout);
+        }
+        addLog("Đã xóa dữ liệu Slot #" + slotId + " (" + slot.pkg + ").");
+    }
+
+    private void actionUninstallOne(int slotId) throws Exception {
+        ApkSlotInfo slot = findSlot(slotId);
+        setProgress(true, 50, "ĐANG GỠ SLOT #" + slotId);
+        if (hasRoot && getUseSu()) {
+            CmdResult res = execCmd(new String[]{"su", "-c", "pm uninstall " + quoteArg(slot.pkg)}, 30000);
+            if (res.exitCode != 0) {
+                throw new IOException("pm uninstall lỗi: " + res.stderr + " " + res.stdout);
+            }
+            addLog("Đã gỡ bỏ Slot #" + slotId + " (" + slot.pkg + ").");
+        } else {
+            Intent intent = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + slot.pkg));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            addLog("Đã mở hộp thoại gỡ cài đặt cho " + slot.pkg + ".");
+        }
+    }
+
+    private void actionSyncDesired() throws Exception {
+        String repo = getRepo();
+        String url = "https://raw.githubusercontent.com/" + repo + "/main/desired_state.json";
+        setProgress(true, 15, "ĐANG ĐỌC desired_state.json");
+        String text = httpGetText(url, 8000);
+        JSONObject desired = new JSONObject(text);
+        String targetBranch = desired.optString("branch", "").trim();
+        int revision = desired.optInt("revision", 0);
+        boolean autoUpdate = desired.optBoolean("auto_update_installed", true);
+        int lastRev = prefs.getInt(KEY_LAST_REV, 0);
+        String currentBranch = getActiveBranch();
+
+        if (!targetBranch.isEmpty() && (!targetBranch.equals(currentBranch) || revision > lastRev)) {
+            actionSwitch(targetBranch);
+            if (autoUpdate) {
+                actionUpdateAll();
+            }
+        } else if (revision > lastRev && autoUpdate) {
+            actionUpdateAll();
+        } else {
+            addLog("Cấu hình đã mới nhất (revision=" + revision + ", nhánh=" + currentBranch + ").");
+        }
+        prefs.edit().putInt(KEY_LAST_REV, revision).apply();
+    }
+
+    private ApkSlotInfo findSlot(int slotId) {
+        for (ApkSlotInfo s : buildSlotList()) {
+            if (s.id == slotId) return s;
+        }
+        throw new IllegalArgumentException("Không tìm thấy Slot #" + slotId);
+    }
+
+    private void installSlot(ApkSlotInfo slot) throws Exception {
+        File branchDir = new File(cacheRoot, getActiveBranch());
+        File apkFile = new File(branchDir, slot.fileName);
+        if (!apkFile.isFile()) {
+            throw new IOException("Thiếu file APK: " + apkFile.getAbsolutePath());
+        }
+        addLog("Đang cài Slot #" + slot.id + " (" + slot.pkg + ") từ " + slot.fileName + "...");
+
+        if (hasRoot && getUseSu()) {
+            String tmpApk = "/data/local/tmp/htsu_install_" + slot.id + ".apk";
+            try {
+                CmdResult cp = execCmd(new String[]{"su", "-c", "cp " + quoteArg(apkFile.getAbsolutePath()) + " " + tmpApk + " && chmod 644 " + tmpApk}, 60000);
+                if (cp.exitCode != 0) {
+                    throw new IOException("Lỗi copy APK tạm: " + cp.stderr + " " + cp.stdout);
+                }
+                CmdResult inst = execCmd(new String[]{"su", "-c", "pm install -r " + tmpApk}, 180000);
+                if (inst.exitCode != 0 || !inst.stdout.toLowerCase(Locale.US).contains("success")) {
+                    throw new IOException("pm install thất bại: " + inst.stdout + " " + inst.stderr);
+                }
+                addLog("Cài đặt thành công Slot #" + slot.id + " (" + slot.pkg + ").");
+            } finally {
+                try {
+                    execCmd(new String[]{"su", "-c", "rm -f " + tmpApk}, 10000);
+                } catch (Exception ignored) {
+                }
+            }
+        } else {
+            installViaPackageInstaller(apkFile);
+            addLog("Đã gửi yêu cầu cài đặt cho " + slot.fileName + " (xác nhận trên màn hình nếu được hỏi).");
+        }
+    }
+
+    private void installViaPackageInstaller(File apkFile) throws Exception {
+        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        int sessionId = installer.createSession(params);
+        PackageInstaller.Session session = null;
+        try {
+            session = installer.openSession(sessionId);
+            try (OutputStream out = session.openWrite("base.apk", 0, apkFile.length());
+                 InputStream in = new FileInputStream(apkFile)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                }
+                session.fsync(out);
+            }
+            Intent callbackIntent = new Intent(context, MainActivity.class);
+            int flags = Build.VERSION.SDK_INT >= 31
+                    ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE)
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pending = PendingIntent.getActivity(context, sessionId, callbackIntent, flags);
+            session.commit(pending.getIntentSender());
+        } finally {
+            if (session != null) {
+                try {
+                    session.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void downloadWithProgress(String urlStr, File dest, String label) throws Exception {
+        File partFile = new File(dest.getAbsolutePath() + ".part");
+        HttpURLConnection conn = openFollowingRedirects(urlStr, 15000);
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code + " khi tải " + urlStr);
+            }
+            long total = conn.getContentLengthLong();
+            long downloaded = 0;
+            try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                 FileOutputStream out = new FileOutputStream(partFile)) {
+                byte[] buf = new byte[262144];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                    downloaded += n;
+                    if (total > 0) {
+                        int pct = 10 + (int) (((double) downloaded / total) * 60);
+                        String mbDone = String.valueOf(downloaded / (1024 * 1024));
+                        String mbTotal = String.valueOf(total / (1024 * 1024));
+                        setProgress(true, pct, "ĐANG TẢI " + label + " (" + mbDone + "/" + mbTotal + " MB)");
+                    } else {
+                        setProgress(true, 35, "ĐANG TẢI " + label + " (" + (downloaded / (1024 * 1024)) + " MB)");
+                    }
+                }
+            }
+            if (dest.exists()) dest.delete();
+            if (!partFile.renameTo(dest)) {
+                throw new IOException("Không thể lưu file tải về: " + dest.getAbsolutePath());
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private HttpURLConnection openFollowingRedirects(String urlStr, int timeoutMs) throws IOException {
+        String current = urlStr;
+        for (int i = 0; i < 6; i++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(30000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "HoTroSetupUgphone/1.0");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new IOException("Too many redirects for " + urlStr);
+    }
+
+    private String httpGetText(String urlStr, int timeoutMs) throws IOException {
+        HttpURLConnection conn = openFollowingRedirects(urlStr, timeoutMs);
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            try (InputStream in = conn.getInputStream();
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    bos.write(buf, 0, n);
+                }
+                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private Map<String, String> fetchChecksums(String repo, String tag) {
+        Map<String, String> map = new HashMap<>();
+        String url = "https://github.com/" + repo + "/releases/download/" + tag + "/checksums.sha256";
+        try {
+            String text = httpGetText(url, 10000);
+            for (String raw : text.split("\\r?\\n")) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] parts = line.split("\\s+", 2);
+                if (parts.length == 2 && parts[0].length() == 64) {
+                    String fname = parts[1].trim();
+                    if (fname.startsWith("*")) fname = fname.substring(1);
+                    map.put(fname, parts[0].toLowerCase(Locale.US));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return map;
+    }
+
+    private String computeSha256(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[262144];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                md.update(buf, 0, n);
+            }
+        }
+        byte[] digest = md.digest();
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) {
+            sb.append(String.format(Locale.US, "%02x", b & 0xff));
+        }
+        return sb.toString();
+    }
+
+    private int safeExtractZip(File zipFile, File destDir) throws IOException {
+        if (!destDir.exists()) destDir.mkdirs();
+        String destCanonical = destDir.getCanonicalPath();
+        int count = 0;
+        try (ZipFile zf = new ZipFile(zipFile)) {
+            Enumeration<? extends ZipEntry> entries = zf.entries();
+            byte[] buf = new byte[131072];
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName().replace('\\', '/');
+                if (name.isEmpty() || name.endsWith("/")) continue;
+                File outFile = new File(destDir, name);
+                String outCanonical = outFile.getCanonicalPath();
+                if (!outCanonical.startsWith(destCanonical + File.separator)) {
+                    throw new IOException("ZipSlip blocked: " + entry.getName());
+                }
+                File parent = outFile.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                try (InputStream in = zf.getInputStream(entry);
+                     FileOutputStream out = new FileOutputStream(outFile)) {
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void deleteRecursive(File f) {
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteRecursive(k);
+            }
+        }
+        f.delete();
+    }
+
+    private static class CmdResult {
+        int exitCode;
+        String stdout;
+        String stderr;
+    }
+
+    private CmdResult execCmd(String[] cmd, long timeoutMs) throws Exception {
+        final Process proc = new ProcessBuilder(cmd).start();
+        final StringBuilder outSb = new StringBuilder();
+        final StringBuilder errSb = new StringBuilder();
+        Thread tOut = readStreamAsync(proc.getInputStream(), outSb);
+        Thread tErr = readStreamAsync(proc.getErrorStream(), errSb);
+
+        final AtomicBoolean timedOut = new AtomicBoolean(false);
+        Thread waiter = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    proc.waitFor();
+                } catch (InterruptedException ignored) {
+                }
+            }
+        });
+        waiter.start();
+        waiter.join(timeoutMs);
+        if (waiter.isAlive()) {
+            timedOut.set(true);
+            proc.destroy();
+            waiter.interrupt();
+        }
+        tOut.join(1000);
+        tErr.join(1000);
+
+        CmdResult r = new CmdResult();
+        r.exitCode = timedOut.get() ? -1 : proc.exitValue();
+        r.stdout = outSb.toString();
+        r.stderr = timedOut.get() ? "Command timed out" : errSb.toString();
+        return r;
+    }
+
+    private Thread readStreamAsync(final InputStream is, final StringBuilder sb) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line).append('\n');
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        });
+        t.start();
+        return t;
+    }
+
+    private String quoteArg(String arg) {
+        return "'" + arg.replace("'", "'\"'\"'") + "'";
+    }
+
+    private void writeTextFile(File file, String content) throws IOException {
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private String readTextFile(File file) throws IOException {
+        try (FileInputStream fis = new FileInputStream(file);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) >= 0) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static int naturalCompare(String a, String b) {
+        Pattern p = Pattern.compile("(\\d+|\\D+)");
+        Matcher ma = p.matcher(a.toLowerCase(Locale.US));
+        Matcher mb = p.matcher(b.toLowerCase(Locale.US));
+        while (ma.find() && mb.find()) {
+            String sa = ma.group();
+            String sb = mb.group();
+            boolean na = Character.isDigit(sa.charAt(0));
+            boolean nb = Character.isDigit(sb.charAt(0));
+            int cmp;
+            if (na && nb) {
+                cmp = Long.compare(Long.parseLong(sa), Long.parseLong(sb));
+            } else {
+                cmp = sa.compareTo(sb);
+            }
+            if (cmp != 0) return cmp;
+        }
+        return a.compareToIgnoreCase(b);
+    }
+}
