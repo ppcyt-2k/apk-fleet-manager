@@ -1,0 +1,8 @@
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "admin_code": "CHANGE_ME",
+  "title": "Hỗ Trợ Setup Ugphone - Cổng Tải Admin",
+  "downloads_dir": "./downloads",
+  "display_ip": "192.168.36.67"
+}
