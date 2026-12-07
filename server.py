@@ -153,6 +153,7 @@ class FleetManager:
         self.working = False
         self.progress = 0
         self.status_msg = "DRY-RUN READY" if self.dry_run else "ENGINE READY"
+        self.last_error = ""
         self.logs: List[str] = []
 
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -185,9 +186,9 @@ class FleetManager:
                 "progress": self.progress,
                 "status": self.status_msg,
                 "branch": self.state.get("active_branch", ""),
-                "logs": list(self.logs),
                 "dry_run": self.dry_run,
                 "root": bool(shutil.which("su")),
+                "last_error": self.last_error,
             }
 
     def get_config(self) -> Dict[str, Any]:
@@ -359,26 +360,33 @@ class FleetManager:
         result.sort(key=lambda x: x["id"])
         return result
 
-    def start_action(self, action_type: str, value: Any) -> Tuple[bool, str]:
+    def start_action(self, action_type: str, value: Any, auto_install_qty: int = 0) -> Tuple[bool, str]:
         with self.lock:
             if self.working:
                 return False, "Another task is currently running."
             self.working = True
             self.progress = 5
             self.status_msg = f"STARTING: {action_type.upper()}"
+            self.last_error = ""
 
         thread = threading.Thread(
             target=self._run_action_worker,
-            args=(action_type, value),
+            args=(action_type, value, auto_install_qty),
             daemon=True,
         )
         thread.start()
         return True, "Task started."
 
-    def _run_action_worker(self, action_type: str, value: Any) -> None:
+    def _run_action_worker(self, action_type: str, value: Any, auto_install_qty: int = 0) -> None:
         try:
             if action_type == "switch":
                 self._action_switch(str(value))
+                if auto_install_qty > 0:
+                    installed_cnt = sum(1 for s in self.get_clones() if s.get("installed"))
+                    if installed_cnt > 0:
+                        self._action_update_all()
+                    else:
+                        self._action_install_more(auto_install_qty)
             elif action_type == "install_one":
                 self._action_install_one(int(value))
             elif action_type == "install_more":
@@ -394,6 +402,8 @@ class FleetManager:
             else:
                 raise ValueError(f"Unknown action type: {action_type}")
         except Exception as exc:
+            with self.lock:
+                self.last_error = str(exc)
             self.add_log(f"ERROR [{action_type}]: {exc}")
         finally:
             idle_msg = "DRY-RUN READY" if self.dry_run else "ENGINE READY"
@@ -442,7 +452,7 @@ class FleetManager:
         zip_path = CACHE_DIR / zip_name
         extract_dir = CACHE_DIR / branch
 
-        self.add_log(f"Downloading {zip_name} from {repo} ({tag})...")
+        self.add_log(f"Downloading {branch}...")
         self.set_progress(True, 10, f"DOWNLOADING {branch}")
         self._download_with_progress(url, zip_path, branch)
 
@@ -677,14 +687,12 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
                     "active": MANAGER._active_branch(),
                 },
             )
-        elif route == "/api/config":
-            self._send_json(200, MANAGER.get_config())
         else:
             self._send_json(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
         route = self.path.split("?", 1)[0]
-        if route not in ("/api/action", "/api/config"):
+        if route != "/api/action":
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -696,21 +704,17 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "Invalid JSON body"})
             return
 
-        if route == "/api/config":
-            ok, msg = MANAGER.update_config(body)
-            if not ok:
-                self._send_json(400, {"error": msg})
-                return
-            self._send_json(200, {"ok": True, "message": msg})
-            return
-
         action_type = body.get("type")
         value = body.get("value")
+        try:
+            auto_install_qty = int(body.get("auto_install_qty", 0) or 0)
+        except (TypeError, ValueError):
+            auto_install_qty = 0
         if not action_type:
             self._send_json(400, {"error": "Missing 'type' field"})
             return
 
-        ok, msg = MANAGER.start_action(str(action_type), value)
+        ok, msg = MANAGER.start_action(str(action_type), value, auto_install_qty)
         if not ok:
             self._send_json(409, {"error": msg})
             return

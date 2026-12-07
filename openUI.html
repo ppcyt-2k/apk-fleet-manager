@@ -512,36 +512,6 @@
             border-radius: var(--radius-md); color: var(--text-muted);
         }
 
-        .terminal-panel {
-            background: var(--bg-card);
-            border: 1px solid var(--border-card);
-            border-radius: var(--radius-lg);
-            overflow: hidden;
-        }
-        .terminal-header {
-            display: flex; align-items: center; justify-content: space-between; gap: 10px;
-            padding: 10px 16px; border-bottom: 1px solid var(--border-hairline);
-            background: var(--bg-input);
-        }
-        .terminal-dots { display: flex; gap: 6px; }
-        .terminal-dot { width: 10px; height: 10px; border-radius: 50%; }
-        .terminal-dot.red { background: #ef4444; }
-        .terminal-dot.yellow { background: #f59e0b; }
-        .terminal-dot.green { background: #10b981; }
-        .terminal-title { font-size: 12px; font-weight: 700; color: var(--text-muted); flex: 1; }
-        .terminal-clear-btn {
-            border: 1px solid var(--border-card); background: transparent;
-            color: var(--text-muted); font-family: inherit; font-size: 10px; font-weight: 700;
-            padding: 4px 8px; border-radius: var(--radius-xs); cursor: pointer;
-        }
-        .terminal-body {
-            padding: 12px 16px; max-height: 210px; overflow-y: auto;
-            font-family: var(--font-mono); font-size: 11px;
-            display: flex; flex-direction: column; gap: 4px;
-        }
-        .log-entry { color: var(--text-body); word-break: break-word; }
-        .log-prefix { color: var(--accent-cyan); margin-right: 6px; }
-
         .modal-overlay {
             position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68);
             display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
@@ -563,20 +533,6 @@
         .modal-box h3 { font-size: 16px; color: var(--text-title); }
         .modal-box p { font-size: 13px; color: var(--text-muted); }
 
-        .form-group { display: flex; flex-direction: column; gap: 5px; text-align: left; }
-        .form-label { font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
-        .form-input {
-            width: 100%; padding: 9px 11px; border-radius: var(--radius-sm);
-            border: 1px solid var(--border-card);
-            background: var(--bg-input); color: var(--text-title);
-            font-family: var(--font-mono); font-size: 12px; outline: none;
-        }
-        .form-check {
-            display: flex; align-items: center; gap: 8px;
-            font-size: 12px; color: var(--text-body); cursor: pointer;
-        }
-        .form-check input { width: 16px; height: 16px; accent-color: var(--accent-primary); }
-
         .modal-actions { display: flex; gap: 10px; margin-top: 6px; }
         .modal-btn {
             flex: 1; padding: 10px; border-radius: var(--radius-sm);
@@ -584,7 +540,6 @@
         }
         .modal-btn.cancel { background: var(--bg-input); color: var(--text-heading); }
         .modal-btn.confirm-danger { background: var(--accent-rose); border-color: var(--accent-rose); color: #fff; }
-        .modal-btn.confirm-primary { background: var(--btn-primary-bg); border-color: var(--btn-primary-bg); color: #fff; }
 
         .toast-shelf {
             position: fixed; bottom: 18px; right: 16px; left: 16px; z-index: 60;
@@ -638,14 +593,6 @@
                     <button class="theme-pill" onclick="setTheme('sapphire')" id="btnThemeSapphire"><span class="theme-dot" style="background:#2563eb"></span> Cobalt</button>
                     <button class="theme-pill" onclick="setTheme('light')" id="btnThemeLight"><span class="theme-dot" style="background:#f59e0b"></span> Light</button>
                 </div>
-
-                <button class="btn-nav" onclick="openSettingsModal()" id="btnSettings" title="Cấu hình GitHub Repo">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="3"></circle>
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                    </svg>
-                    <span>CÀI ĐẶT</span>
-                </button>
 
                 <button class="btn-nav" onclick="triggerManualRefresh()" id="btnRefresh" title="Làm mới trạng thái">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -725,7 +672,7 @@
                     <h2>Bảng Điều Khiển Setup</h2>
                     <span class="badge-desc" id="statusMessage">SẴN SÀNG</span>
                 </div>
-                <button class="btn-sync" onclick="syncDesired()" id="btnSync" title="Đồng bộ theo desired_state.json trên GitHub">
+                <button class="btn-sync" onclick="syncDesired()" id="btnSync" title="Đồng bộ theo cấu hình máy chủ">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9"></path>
                     </svg>
@@ -773,8 +720,12 @@
                 <div class="action-box">
                     <div class="action-box-info">
                         <h3>Chọn Nhánh Release</h3>
-                        <p>Tải gói `.zip` từ GitHub Releases, kiểm tra SHA-256 và giải nén.</p>
+                        <p>Tải gói `.zip`, kiểm tra SHA-256 và giải nén.</p>
                     </div>
+                    <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-body);cursor:pointer;">
+                        <input type="checkbox" id="autoInstallAfterSwitch" checked style="width:15px;height:15px;accent-color:var(--accent-primary);">
+                        <span>Tải xong tự động cài (theo số lượng Slot ở trên)</span>
+                    </label>
                     <div class="action-controls-row">
                         <div class="select-group">
                             <select id="branchList" class="select-field"></select>
@@ -811,19 +762,6 @@
         </section>
 
         <main class="clones-grid" id="clonesContainer"></main>
-
-        <section class="terminal-panel">
-            <div class="terminal-header">
-                <div class="terminal-dots">
-                    <span class="terminal-dot red"></span>
-                    <span class="terminal-dot yellow"></span>
-                    <span class="terminal-dot green"></span>
-                </div>
-                <div class="terminal-title">Nhật Ký Hoạt Động (Logs)</div>
-                <button class="terminal-clear-btn" onclick="clearLogs()">XÓA LOG</button>
-            </div>
-            <div class="terminal-body" id="logsContainer"></div>
-        </section>
     </div>
 
     <!-- Confirm Modal -->
@@ -841,34 +779,6 @@
             <div class="modal-actions">
                 <button class="modal-btn cancel" onclick="closeModal()">Hủy</button>
                 <button class="modal-btn confirm-danger" id="modalConfirmBtn">Tiếp tục</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Settings Modal -->
-    <div class="modal-overlay" id="settingsModal">
-        <div class="modal-box">
-            <h3>Cài Đặt Nguồn GitHub</h3>
-            <p>Thay đổi repository hoặc chế độ cài đặt trực tiếp trên app.</p>
-            <div class="form-group">
-                <label class="form-label" for="cfgRepo">GitHub Repo (user/repo)</label>
-                <input type="text" id="cfgRepo" class="form-input" placeholder="ppcyt-2k/apk-fleet-manager">
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="cfgTag">Release Tag</label>
-                <input type="text" id="cfgTag" class="form-input" placeholder="base-release">
-            </div>
-            <label class="form-check">
-                <input type="checkbox" id="cfgUseSu">
-                <span>Dùng quyền Root (su -c pm) để cài ngầm</span>
-            </label>
-            <label class="form-check">
-                <input type="checkbox" id="cfgVerifySha">
-                <span>Kiểm tra SHA-256 trước khi giải nén</span>
-            </label>
-            <div class="modal-actions">
-                <button class="modal-btn cancel" onclick="closeSettingsModal()">Đóng</button>
-                <button class="modal-btn confirm-primary" onclick="saveSettings()">Lưu Cấu Hình</button>
             </div>
         </div>
     </div>
@@ -929,22 +839,6 @@
             }, 3000);
         }
 
-        function addLocalLog(msg) {
-            const container = document.getElementById('logsContainer');
-            const d = new Date();
-            const t = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
-            const row = document.createElement('div');
-            row.className = 'log-entry';
-            row.innerHTML = `<span class="log-prefix">[${t}]</span><span>${escapeHtml(msg)}</span>`;
-            container.appendChild(row);
-            container.scrollTop = container.scrollHeight;
-        }
-
-        function clearLogs() {
-            document.getElementById('logsContainer').innerHTML = '';
-            addLocalLog('Đã xóa hiển thị log.');
-        }
-
         function copyPkg(pkg) {
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(pkg).then(() => showToast(`Đã copy: ${pkg}`, 'info'));
@@ -970,47 +864,6 @@
             if (pendingConfirmAction) pendingConfirmAction();
             closeModal();
         });
-
-        async function openSettingsModal() {
-            try {
-                const res = await fetch('/api/config');
-                if (res.ok) {
-                    const cfg = await res.json();
-                    document.getElementById('cfgRepo').value = cfg.github_repo || '';
-                    document.getElementById('cfgTag').value = cfg.release_tag || 'base-release';
-                    document.getElementById('cfgUseSu').checked = cfg.use_su !== false;
-                    document.getElementById('cfgVerifySha').checked = cfg.verify_sha256 !== false;
-                }
-            } catch (e) {}
-            document.getElementById('settingsModal').classList.add('active');
-        }
-
-        function closeSettingsModal() {
-            document.getElementById('settingsModal').classList.remove('active');
-        }
-
-        async function saveSettings() {
-            const payload = {
-                github_repo: document.getElementById('cfgRepo').value.trim(),
-                release_tag: document.getElementById('cfgTag').value.trim(),
-                use_su: document.getElementById('cfgUseSu').checked,
-                verify_sha256: document.getElementById('cfgVerifySha').checked
-            };
-            try {
-                const res = await fetch('/api/config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-                closeSettingsModal();
-                showToast('Đã lưu cấu hình!', 'success');
-                await Promise.all([fetchStatus(), fetchBranches(), fetchClones()]);
-            } catch (e) {
-                showToast(e.message || 'Lỗi lưu cấu hình', 'error');
-            }
-        }
 
         function setFilter(filter, el) {
             currentFilter = filter;
@@ -1079,16 +932,14 @@
 
                 updateUIState(data.working, data.progress, data.status, data.branch, data);
 
-                if (Array.isArray(data.logs)) {
-                    const c = document.getElementById('logsContainer');
-                    c.innerHTML = data.logs.map(l => `<div class="log-entry"><span class="log-prefix">&gt;</span><span>${escapeHtml(l)}</span></div>`).join('');
-                    c.scrollTop = c.scrollHeight;
-                }
-
                 if ((wasWorking && !data.working) || (prevBranch && data.branch && prevBranch !== data.branch)) {
                     await fetchClones();
                     await fetchBranches();
-                    showToast('Hoàn tất tác vụ! Đã cập nhật danh sách.', 'success');
+                    if (data.last_error) {
+                        showToast(data.last_error, 'error');
+                    } else {
+                        showToast('Hoàn tất tác vụ! Đã cập nhật danh sách.', 'success');
+                    }
                 }
             } catch (e) {
                 document.getElementById('statEngine').innerText = 'OFFLINE';
@@ -1159,7 +1010,7 @@
             });
 
             if (filtered.length === 0) {
-                container.innerHTML = '<div class="empty-state-box"><h4>Chưa có dữ liệu Slot</h4><p>Hãy chọn nhánh và bấm TẢI &amp; CHUYỂN để tải danh sách APK từ GitHub.</p></div>';
+                container.innerHTML = '<div class="empty-state-box"><h4>Chưa có dữ liệu Slot</h4><p>Hãy chọn nhánh và bấm TẢI &amp; CHUYỂN để tải danh sách APK.</p></div>';
                 return;
             }
 
@@ -1242,10 +1093,13 @@
                 showToast('Chưa có nhánh nào để tải.', 'error');
                 return;
             }
-            triggerAction('switch', branch);
+            const autoEl = document.getElementById('autoInstallAfterSwitch');
+            const qty = parseInt(document.getElementById('installQty').value, 10) || 1;
+            const extra = (autoEl && autoEl.checked) ? { auto_install_qty: qty } : {};
+            triggerAction('switch', branch, extra);
         }
 
-        async function triggerAction(type, val) {
+        async function triggerAction(type, val, extra = {}) {
             if (isWorking) return;
             try {
                 updateUIState(true, 5, `ĐANG CHẠY: ${type.toUpperCase()}`, currentActiveBranch, null);
@@ -1254,7 +1108,7 @@
                 const res = await fetch('/api/action', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ type: type, value: val })
+                    body: JSON.stringify({ type: type, value: val, ...extra })
                 });
                 const payload = await res.json().catch(() => ({}));
                 if (!res.ok) {
@@ -1264,7 +1118,6 @@
             } catch (e) {
                 updateUIState(false, 0, 'SẴN SÀNG', currentActiveBranch, null);
                 showToast(e.message || 'Gửi lệnh thất bại', 'error');
-                addLocalLog(`Lỗi: ${e.message}`);
             }
         }
 
