@@ -123,27 +123,19 @@ public class LocalServer {
                     sendJson(out, 200, engine.getClonesJson());
                 } else if ("/api/branches".equals(path)) {
                     sendJson(out, 200, engine.getBranchesJson());
-                } else if ("/api/config".equals(path)) {
-                    sendJson(out, 200, engine.getConfigJson());
                 } else {
                     sendJson(out, 404, "{\"error\":\"Not found\"}");
                 }
             } else if ("POST".equals(method)) {
-                if ("/api/config".equals(path)) {
-                    try {
-                        String resp = engine.updateConfig(body);
-                        sendJson(out, 200, resp);
-                    } catch (Exception e) {
-                        sendJson(out, 400, jsonError(e.getMessage()));
-                    }
-                } else if ("/api/action".equals(path)) {
+                if ("/api/action".equals(path)) {
                     try {
                         JSONObject json = new JSONObject(body.isEmpty() ? "{}" : body);
                         String type = json.optString("type", "").trim();
                         String value = json.has("value") && !json.isNull("value") ? String.valueOf(json.get("value")) : "";
+                        int autoInstallQty = json.optInt("auto_install_qty", 0);
                         if (type.isEmpty()) {
                             sendJson(out, 400, "{\"error\":\"Missing type\"}");
-                        } else if (!engine.startAction(type, value)) {
+                        } else if (!engine.startAction(type, value, autoInstallQty)) {
                             sendJson(out, 409, "{\"error\":\"Hệ thống đang bận tác vụ khác.\"}");
                         } else {
                             sendJson(out, 202, "{\"ok\":true}");

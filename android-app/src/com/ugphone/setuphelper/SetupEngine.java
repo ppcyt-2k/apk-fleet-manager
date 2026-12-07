@@ -73,9 +73,12 @@ public class SetupEngine {
     private final Object lock = new Object();
 
     private volatile boolean hasRoot = false;
+    private volatile String suBinary = "su";
+    private volatile boolean useSuZero = false;
     private boolean working = false;
     private int progress = 0;
     private String statusMsg = "SẴN SÀNG";
+    private String lastError = "";
     private final List<String> logs = new ArrayList<>();
 
     public static synchronized SetupEngine getInstance(Context ctx) {
@@ -103,13 +106,51 @@ public class SetupEngine {
         }).start();
     }
 
-    private boolean detectRoot() {
-        try {
-            CmdResult res = execCmd(new String[]{"su", "-c", "id"}, 5000);
-            return res.exitCode == 0 && res.stdout.contains("uid=0");
-        } catch (Exception e) {
-            return false;
+    private String findSuBinary() {
+        String[] candidates = {
+            "/system/xbin/su",
+            "/system/bin/su",
+            "/sbin/su",
+            "/su/bin/su",
+            "/vendor/bin/su"
+        };
+        for (String p : candidates) {
+            File f = new File(p);
+            if (f.exists() && f.canExecute()) {
+                return p;
+            }
         }
+        return "su";
+    }
+
+    private boolean detectRoot() {
+        String bin = findSuBinary();
+        suBinary = bin;
+        try {
+            CmdResult res = execCmd(new String[]{bin, "-c", "id"}, 15000);
+            if (res.exitCode == 0 && res.stdout.contains("uid=0")) {
+                useSuZero = false;
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            CmdResult res = execCmd(new String[]{bin, "0", "/system/bin/sh", "-c", "id"}, 15000);
+            if (res.exitCode == 0 && res.stdout.contains("uid=0")) {
+                useSuZero = true;
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private CmdResult execSu(String shellCmd, long timeoutMs) throws Exception {
+        String bin = suBinary != null ? suBinary : "su";
+        if (useSuZero) {
+            return execCmd(new String[]{bin, "0", "/system/bin/sh", "-c", shellCmd}, timeoutMs);
+        }
+        return execCmd(new String[]{bin, "-c", shellCmd}, timeoutMs);
     }
 
     public void addLog(String msg) {
@@ -160,11 +201,7 @@ public class SetupEngine {
             obj.put("branch", getActiveBranch());
             obj.put("root", hasRoot);
             obj.put("mode", hasRoot ? "ROOT READY" : "NO-ROOT");
-            JSONArray arr = new JSONArray();
-            for (String l : logs) {
-                arr.put(l);
-            }
-            obj.put("logs", arr);
+            obj.put("last_error", lastError != null ? lastError : "");
         }
         return obj.toString();
     }
@@ -398,7 +435,7 @@ public class SetupEngine {
     private Set<String> listRootPackages() {
         Set<String> set = new HashSet<>();
         try {
-            CmdResult res = execCmd(new String[]{"su", "-c", "pm list packages"}, 15000);
+            CmdResult res = execSu("pm list packages", 15000);
             if (res.exitCode == 0) {
                 for (String line : res.stdout.split("\\r?\\n")) {
                     String t = line.trim();
@@ -429,6 +466,10 @@ public class SetupEngine {
     }
 
     public boolean startAction(final String type, final String value) {
+        return startAction(type, value, 0);
+    }
+
+    public boolean startAction(final String type, final String value, final int autoInstallQty) {
         synchronized (lock) {
             if (working) {
                 return false;
@@ -436,6 +477,7 @@ public class SetupEngine {
             working = true;
             progress = 5;
             statusMsg = "BẮT ĐẦU: " + type.toUpperCase(Locale.US);
+            lastError = "";
         }
         new Thread(new Runnable() {
             @Override
@@ -443,6 +485,17 @@ public class SetupEngine {
                 try {
                     if ("switch".equals(type)) {
                         actionSwitch(value);
+                        if (autoInstallQty > 0) {
+                            int installedCount = 0;
+                            for (ApkSlotInfo s : buildSlotList()) {
+                                if (s.installed) installedCount++;
+                            }
+                            if (installedCount > 0) {
+                                actionUpdateAll();
+                            } else {
+                                actionInstallMore(autoInstallQty);
+                            }
+                        }
                     } else if ("install_one".equals(type)) {
                         actionInstallOne(Integer.parseInt(value));
                     } else if ("install_more".equals(type)) {
@@ -459,7 +512,11 @@ public class SetupEngine {
                         throw new IllegalArgumentException("Lệnh không hợp lệ: " + type);
                     }
                 } catch (Exception e) {
-                    addLog("LỖI [" + type + "]: " + e.getMessage());
+                    String errMsg = e.getMessage() != null ? e.getMessage() : e.toString();
+                    synchronized (lock) {
+                        lastError = errMsg;
+                    }
+                    addLog("LỖI [" + type + "]: " + errMsg);
                 } finally {
                     setProgress(false, 0, "SẴN SÀNG");
                 }
@@ -479,7 +536,7 @@ public class SetupEngine {
         File zipFile = new File(cacheRoot, zipName);
         File extractDir = new File(cacheRoot, branch);
 
-        addLog("Đang tải " + zipName + " từ " + repo + " (" + tag + ")...");
+        addLog("Đang tải gói " + branch + "...");
         setProgress(true, 10, "ĐANG TẢI " + branch);
         downloadWithProgress(zipUrl, zipFile, branch);
 
@@ -561,11 +618,14 @@ public class SetupEngine {
 
     private void actionClearData(int slotId) throws Exception {
         ApkSlotInfo slot = findSlot(slotId);
+        if (!hasRoot && getUseSu()) {
+            hasRoot = detectRoot();
+        }
         if (!hasRoot || !getUseSu()) {
             throw new IllegalStateException("Xóa dữ liệu tự động (pm clear) yêu cầu quyền Root.");
         }
         setProgress(true, 50, "ĐANG XÓA DỮ LIỆU #" + slotId);
-        CmdResult res = execCmd(new String[]{"su", "-c", "pm clear " + quoteArg(slot.pkg)}, 30000);
+        CmdResult res = execSu("pm clear " + quoteArg(slot.pkg), 30000);
         if (res.exitCode != 0) {
             throw new IOException("pm clear lỗi: " + res.stderr + " " + res.stdout);
         }
@@ -575,8 +635,11 @@ public class SetupEngine {
     private void actionUninstallOne(int slotId) throws Exception {
         ApkSlotInfo slot = findSlot(slotId);
         setProgress(true, 50, "ĐANG GỠ SLOT #" + slotId);
+        if (!hasRoot && getUseSu()) {
+            hasRoot = detectRoot();
+        }
         if (hasRoot && getUseSu()) {
-            CmdResult res = execCmd(new String[]{"su", "-c", "pm uninstall " + quoteArg(slot.pkg)}, 30000);
+            CmdResult res = execSu("pm uninstall " + quoteArg(slot.pkg), 30000);
             if (res.exitCode != 0) {
                 throw new IOException("pm uninstall lỗi: " + res.stderr + " " + res.stdout);
             }
@@ -592,7 +655,7 @@ public class SetupEngine {
     private void actionSyncDesired() throws Exception {
         String repo = getRepo();
         String url = "https://raw.githubusercontent.com/" + repo + "/main/desired_state.json";
-        setProgress(true, 15, "ĐANG ĐỌC desired_state.json");
+        setProgress(true, 15, "ĐANG ĐỒNG BỘ CẤU HÌNH");
         String text = httpGetText(url, 8000);
         JSONObject desired = new JSONObject(text);
         String targetBranch = desired.optString("branch", "").trim();
@@ -629,21 +692,24 @@ public class SetupEngine {
         }
         addLog("Đang cài Slot #" + slot.id + " (" + slot.pkg + ") từ " + slot.fileName + "...");
 
+        if (!hasRoot && getUseSu()) {
+            hasRoot = detectRoot();
+        }
         if (hasRoot && getUseSu()) {
             String tmpApk = "/data/local/tmp/htsu_install_" + slot.id + ".apk";
             try {
-                CmdResult cp = execCmd(new String[]{"su", "-c", "cp " + quoteArg(apkFile.getAbsolutePath()) + " " + tmpApk + " && chmod 644 " + tmpApk}, 60000);
+                CmdResult cp = execSu("cp " + quoteArg(apkFile.getAbsolutePath()) + " " + tmpApk + " && chmod 644 " + tmpApk, 60000);
                 if (cp.exitCode != 0) {
                     throw new IOException("Lỗi copy APK tạm: " + cp.stderr + " " + cp.stdout);
                 }
-                CmdResult inst = execCmd(new String[]{"su", "-c", "pm install -r " + tmpApk}, 180000);
+                CmdResult inst = execSu("pm install -r " + tmpApk, 180000);
                 if (inst.exitCode != 0 || !inst.stdout.toLowerCase(Locale.US).contains("success")) {
                     throw new IOException("pm install thất bại: " + inst.stdout + " " + inst.stderr);
                 }
                 addLog("Cài đặt thành công Slot #" + slot.id + " (" + slot.pkg + ").");
             } finally {
                 try {
-                    execCmd(new String[]{"su", "-c", "rm -f " + tmpApk}, 10000);
+                    execSu("rm -f " + tmpApk, 10000);
                 } catch (Exception ignored) {
                 }
             }
@@ -654,6 +720,15 @@ public class SetupEngine {
     }
 
     private void installViaPackageInstaller(File apkFile) throws Exception {
+        if (Build.VERSION.SDK_INT >= 26 && !context.getPackageManager().canRequestPackageInstalls()) {
+            Intent permIntent = new Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + context.getPackageName())
+            );
+            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(permIntent);
+            throw new IllegalStateException("Chưa có quyền Root (hãy bật Root cho app trong Tools) hoặc bật quyền Cài ứng dụng không xác định.");
+        }
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         int sessionId = installer.createSession(params);
@@ -691,7 +766,7 @@ public class SetupEngine {
         try {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
-                throw new IOException("HTTP " + code + " khi tải " + urlStr);
+                throw new IOException("Lỗi tải gói (HTTP " + code + ")");
             }
             long total = conn.getContentLengthLong();
             long downloaded = 0;
@@ -849,6 +924,10 @@ public class SetupEngine {
 
     private CmdResult execCmd(String[] cmd, long timeoutMs) throws Exception {
         final Process proc = new ProcessBuilder(cmd).start();
+        try {
+            proc.getOutputStream().close();
+        } catch (IOException ignored) {
+        }
         final StringBuilder outSb = new StringBuilder();
         final StringBuilder errSb = new StringBuilder();
         Thread tOut = readStreamAsync(proc.getInputStream(), outSb);

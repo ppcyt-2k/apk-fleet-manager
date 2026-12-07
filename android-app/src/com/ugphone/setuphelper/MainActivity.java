@@ -2,6 +2,8 @@ package com.ugphone.setuphelper;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.os.Bundle;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -46,6 +48,31 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
         webView.loadUrl("http://127.0.0.1:" + SERVER_PORT + "/");
+        handleInstallCallback(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleInstallCallback(intent);
+    }
+
+    private void handleInstallCallback(Intent intent) {
+        if (intent == null || !intent.hasExtra(PackageInstaller.EXTRA_STATUS)) {
+            return;
+        }
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @SuppressWarnings("deprecation")
+            Intent confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirmIntent != null) {
+                try {
+                    startActivity(confirmIntent);
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     @Override
