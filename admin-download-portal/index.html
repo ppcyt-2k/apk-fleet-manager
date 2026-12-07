@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cổng Tải Admin</title>
+    <style>
+        :root {
+            --bg: #0b0f19;
+            --card: #121929;
+            --input: #0d1320;
+            --border: rgba(255, 255, 255, 0.1);
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --primary: #4f46e5;
+            --primary-hover: #4338ca;
+            --green: #059669;
+            --green-hover: #047857;
+            --red: #e11d48;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 20px 14px 40px;
+        }
+        .wrap { max-width: 760px; margin: 0 auto; }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 22px;
+        }
+        .lock-box { max-width: 400px; margin: 60px auto 0; text-align: center; }
+        h1 { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
+        .sub { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+        .pin-input {
+            width: 100%;
+            padding: 13px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--input);
+            color: var(--text);
+            font-size: 18px;
+            font-weight: 700;
+            text-align: center;
+            letter-spacing: 0.25em;
+            outline: none;
+            margin-bottom: 12px;
+        }
+        .pin-input:focus { border-color: var(--primary); }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: none;
+            border-radius: 9px;
+            padding: 11px 16px;
+            font-size: 14px;
+            font-weight: 700;
+            color: #fff;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .btn-primary { background: var(--primary); width: 100%; }
+        .btn-primary:hover { background: var(--primary-hover); }
+        .btn-green { background: var(--green); }
+        .btn-green:hover { background: var(--green-hover); }
+        .btn-ghost {
+            background: var(--input);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 8px 12px;
+            font-size: 12px;
+        }
+        .btn-danger {
+            background: rgba(225, 29, 72, 0.16);
+            border: 1px solid rgba(225, 29, 72, 0.35);
+            color: #fda4af;
+            padding: 8px 12px;
+            font-size: 12px;
+        }
+        .err {
+            margin-top: 12px;
+            font-size: 13px;
+            color: #fb7185;
+            min-height: 18px;
+        }
+        .topbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .topbar-actions { display: flex; gap: 8px; }
+        .search-box {
+            width: 100%;
+            padding: 10px 13px;
+            border-radius: 9px;
+            border: 1px solid var(--border);
+            background: var(--input);
+            color: var(--text);
+            font-size: 14px;
+            outline: none;
+            margin-bottom: 14px;
+        }
+        .file-list { display: flex; flex-direction: column; gap: 10px; }
+        .file-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px;
+            border-radius: 10px;
+            background: var(--input);
+            border: 1px solid var(--border);
+        }
+        .file-info { min-width: 0; flex: 1; }
+        .file-name {
+            font-size: 14px;
+            font-weight: 700;
+            word-break: break-all;
+            margin-bottom: 3px;
+        }
+        .file-meta { font-size: 12px; color: var(--muted); }
+        .empty {
+            text-align: center;
+            padding: 28px 12px;
+            color: var(--muted);
+            font-size: 13px;
+        }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <div id="lockView" class="card lock-box hidden">
+            <h1 id="lockTitle">Cổng Tải Admin</h1>
+            <p class="sub">Chỉ Admin có mã mới được phép xem và tải file.</p>
+            <form onsubmit="submitUnlock(event)">
+                <input id="pinInput" class="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="Nhập mã Admin..." required>
+                <button class="btn btn-primary" type="submit" id="unlockBtn">Mở Khóa</button>
+            </form>
+            <div id="lockErr" class="err"></div>
+        </div>
+
+        <div id="filesView" class="card hidden">
+            <div class="topbar">
+                <div>
+                    <h1 id="portalTitle">Cổng Tải Admin</h1>
+                    <p class="sub" id="portalSub" style="margin-bottom:0;">Đã xác thực Admin</p>
+                </div>
+                <div class="topbar-actions">
+                    <button class="btn btn-ghost" onclick="loadFiles()">Làm mới</button>
+                    <button class="btn btn-danger" onclick="logout()">Khóa lại</button>
+                </div>
+            </div>
+
+            <input id="searchInput" class="search-box" type="text" placeholder="Tìm nhanh tên file..." oninput="renderFiles()">
+            <div id="fileList" class="file-list"></div>
+        </div>
+    </div>
+
+    <script>
+        let allFiles = [];
+
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+            return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+        }
+
+        function formatTime(ms) {
+            try { return new Date(ms).toLocaleString('vi-VN'); } catch (e) { return ''; }
+        }
+
+        async function checkMe() {
+            const res = await fetch('/api/me');
+            const data = await res.json();
+            document.title = data.title || 'Cổng Tải Admin';
+            document.getElementById('lockTitle').innerText = data.title || 'Cổng Tải Admin';
+            document.getElementById('portalTitle').innerText = data.title || 'Cổng Tải Admin';
+            if (data.display_ip) {
+                document.getElementById('portalSub').innerText = 'Máy chủ: ' + data.display_ip + ' | Đã mở khóa';
+            }
+            if (data.unlocked) {
+                showUnlocked();
+                await loadFiles();
+            } else {
+                showLocked();
+            }
+        }
+
+        function showLocked() {
+            document.getElementById('lockView').classList.remove('hidden');
+            document.getElementById('filesView').classList.add('hidden');
+            document.getElementById('pinInput').value = '';
+            document.getElementById('pinInput').focus();
+        }
+
+        function showUnlocked() {
+            document.getElementById('lockView').classList.add('hidden');
+            document.getElementById('filesView').classList.remove('hidden');
+            document.getElementById('lockErr').innerText = '';
+        }
+
+        async function submitUnlock(ev) {
+            ev.preventDefault();
+            const code = document.getElementById('pinInput').value;
+            const errEl = document.getElementById('lockErr');
+            const btn = document.getElementById('unlockBtn');
+            errEl.innerText = '';
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/unlock', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: code })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    errEl.innerText = data.error || 'Sai mã Admin!';
+                    document.getElementById('pinInput').select();
+                    return;
+                }
+                showUnlocked();
+                await loadFiles();
+            } catch (e) {
+                errEl.innerText = 'Không kết nối được tới máy chủ.';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function loadFiles() {
+            const res = await fetch('/api/files');
+            if (res.status === 401) {
+                showLocked();
+                return;
+            }
+            const data = await res.json();
+            allFiles = data.files || [];
+            renderFiles();
+        }
+
+        function renderFiles() {
+            const list = document.getElementById('fileList');
+            const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+            const items = allFiles.filter(f => f.name.toLowerCase().includes(q));
+            if (items.length === 0) {
+                list.innerHTML = '<div class="empty">Chưa có file nào trong thư mục downloads/ (hoặc không khớp tìm kiếm).</div>';
+                return;
+            }
+            list.innerHTML = items.map(f => `
+                <div class="file-row">
+                    <div class="file-info">
+                        <div class="file-name">${escapeHtml(f.name)}</div>
+                        <div class="file-meta">${formatSize(f.size)} &bull; ${escapeHtml(formatTime(f.mtime))}</div>
+                    </div>
+                    <a class="btn btn-green" href="/download/${encodeURIComponent(f.name)}">Tải xuống</a>
+                </div>
+            `).join('');
+        }
+
+        async function logout() {
+            await fetch('/api/logout', { method: 'POST' });
+            allFiles = [];
+            showLocked();
+        }
+
+        window.addEventListener('DOMContentLoaded', checkMe);
+    </script>
+</body>
+</html>
