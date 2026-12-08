@@ -137,16 +137,10 @@ class RangeUnsupportedError(Exception):
     """Raised when the remote server does not support HTTP Range requests."""
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers):
-        return None
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 _CONTENT_RANGE_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
 
 
-def _open_range_no_redirect(url: str, start: int, end: int, timeout: int):
+def _open_range(url: str, start: int, end: int, timeout: int):
     req = urllib.request.Request(
         url,
         headers={
@@ -155,42 +149,32 @@ def _open_range_no_redirect(url: str, start: int, end: int, timeout: int):
             "Range": f"bytes={start}-{end}",
         },
     )
-    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 
 def _resolve_range_target(url: str, timeout: int = 15) -> Tuple[str, int]:
-    current = url
-    for _ in range(6):
-        try:
-            with _open_range_no_redirect(current, 0, 0, timeout) as resp:
-                code = resp.getcode()
-                if code == 200:
-                    raise RangeUnsupportedError("Server returned HTTP 200 instead of 206")
-                if code != 206:
-                    raise RuntimeError(f"HTTP {code} probing remote ZIP")
-                cr = resp.headers.get("Content-Range", "")
-                m = _CONTENT_RANGE_RE.search(cr)
-                if not m:
-                    raise RangeUnsupportedError(f"Missing Content-Range header: {cr}")
-                resp.read(1)
-                return resp.geturl(), int(m.group(1))
-        except urllib.error.HTTPError as err:
-            if err.code in (301, 302, 303, 307, 308):
-                loc = err.headers.get("Location")
-                err.close()
-                if not loc:
-                    raise RuntimeError("Redirect missing Location header")
-                current = urllib.parse.urljoin(current, loc)
-                continue
-            err.close()
-            if err.code == 200:
-                raise RangeUnsupportedError("HTTP 200")
-            raise
-    raise RuntimeError(f"Too many redirects for {url}")
+    try:
+        with _open_range(url, 0, 0, timeout) as resp:
+            code = resp.getcode()
+            if code == 200:
+                raise RangeUnsupportedError("Server returned HTTP 200 instead of 206")
+            if code != 206:
+                raise RuntimeError(f"HTTP {code} probing remote ZIP")
+            cr = resp.headers.get("Content-Range", "")
+            m = _CONTENT_RANGE_RE.search(cr)
+            if not m:
+                raise RangeUnsupportedError(f"Missing Content-Range header: {cr}")
+            resp.read(1)
+            return resp.geturl(), int(m.group(1))
+    except urllib.error.HTTPError as err:
+        err.close()
+        if err.code == 200:
+            raise RangeUnsupportedError("HTTP 200")
+        raise
 
 
 def _fetch_range_bytes(resolved_url: str, start: int, end: int, timeout: int = 20) -> bytes:
-    with _open_range_no_redirect(resolved_url, start, end, timeout) as resp:
+    with _open_range(resolved_url, start, end, timeout) as resp:
         if resp.getcode() == 200:
             raise RangeUnsupportedError("Server returned HTTP 200 for Range request")
         if resp.getcode() != 206:
@@ -245,7 +229,7 @@ def fetch_remote_zip_index(zip_url: str, timeout: int = 15) -> Dict[str, Any]:
     while pos + 46 <= len(cd_bytes):
         if cd_bytes[pos:pos + 4] != b"PK\x01\x02":
             raise RuntimeError(f"Corrupt Central Directory at {pos}")
-        _, _, _, method, _, _, _, comp_size, uncomp_size, name_len, extra_len, comment_len, _, _, _, _, lh_offset = struct.unpack_from(
+        _, _, _, method, _, _, _, comp_size, uncomp_size, name_len, extra_len, comment_len, _, _, _, lh_offset = struct.unpack_from(
             "<HHHHHHIIIHHHHHII", cd_bytes, pos + 4
         )
         name_start = pos + 46
@@ -831,14 +815,14 @@ class FleetManager:
                             with url_lock:
                                 cur_url = active_url[0]
                             try:
-                                resp = _open_range_no_redirect(cur_url, r_start, r_end, timeout=30)
+                                resp = _open_range(cur_url, r_start, r_end, timeout=30)
                             except urllib.error.HTTPError as he:
                                 if he.code in (403, 410):
                                     he.close()
                                     new_url, _ = _resolve_range_target(zip_url, timeout=20)
                                     with url_lock:
                                         active_url[0] = new_url
-                                    resp = _open_range_no_redirect(new_url, r_start, r_end, timeout=30)
+                                    resp = _open_range(new_url, r_start, r_end, timeout=30)
                                 else:
                                     raise
                             with resp:
