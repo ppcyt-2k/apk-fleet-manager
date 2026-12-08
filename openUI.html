@@ -720,7 +720,7 @@
                 <div class="action-box">
                     <div class="action-box-info">
                         <h3>Chọn Nhánh Release</h3>
-                        <p>Tải gói `.zip`, kiểm tra SHA-256 và giải nén.</p>
+                        <p>Chuyển nhánh tức thì (~1s), tải lẻ đa luồng đúng số Slot cần cài.</p>
                     </div>
                     <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-body);cursor:pointer;">
                         <input type="checkbox" id="autoInstallAfterSwitch" checked style="width:15px;height:15px;accent-color:var(--accent-primary);">
@@ -1015,7 +1015,10 @@
             }
 
             container.innerHTML = filtered.map(c => {
-                const apkLabel = c.apk ? escapeHtml(c.apk) : 'Chưa có file APK (hãy chọn nhánh trước)';
+                const dlTag = (c.downloaded === false && !c.installed)
+                    ? ' (chưa tải — tự tải đa luồng khi cài)'
+                    : (c.downloaded === true ? ' (đã tải sẵn)' : '');
+                const apkLabel = c.apk ? escapeHtml(c.apk + dlTag) : 'Chưa có file APK (hãy chọn nhánh trước)';
                 const verInfo = (c.installed_version || c.apk_version)
                     ? `<span class="${c.needs_update ? 'ver-diff' : ''}">Phiên bản: ${escapeHtml(c.installed_version || 'chưa cài')} &rarr; ${escapeHtml(c.apk_version || '?')}</span>`
                     : '';

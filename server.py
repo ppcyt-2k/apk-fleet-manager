@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Local HTTP API and Web UI server for APK Fleet Manager."""
 
+import concurrent.futures
 import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -127,6 +131,254 @@ def safe_extract_zip(zip_path: Path, dest_dir: Path) -> List[str]:
             extracted.append(member_name)
 
     return extracted
+
+
+class RangeUnsupportedError(Exception):
+    """Raised when the remote server does not support HTTP Range requests."""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_CONTENT_RANGE_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
+
+
+def _open_range_no_redirect(url: str, start: int, end: int, timeout: int):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "apk-fleet-manager/1.1",
+            "Accept-Encoding": "identity",
+            "Range": f"bytes={start}-{end}",
+        },
+    )
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
+
+def _resolve_range_target(url: str, timeout: int = 15) -> Tuple[str, int]:
+    current = url
+    for _ in range(6):
+        try:
+            with _open_range_no_redirect(current, 0, 0, timeout) as resp:
+                code = resp.getcode()
+                if code == 200:
+                    raise RangeUnsupportedError("Server returned HTTP 200 instead of 206")
+                if code != 206:
+                    raise RuntimeError(f"HTTP {code} probing remote ZIP")
+                cr = resp.headers.get("Content-Range", "")
+                m = _CONTENT_RANGE_RE.search(cr)
+                if not m:
+                    raise RangeUnsupportedError(f"Missing Content-Range header: {cr}")
+                resp.read(1)
+                return resp.geturl(), int(m.group(1))
+        except urllib.error.HTTPError as err:
+            if err.code in (301, 302, 303, 307, 308):
+                loc = err.headers.get("Location")
+                err.close()
+                if not loc:
+                    raise RuntimeError("Redirect missing Location header")
+                current = urllib.parse.urljoin(current, loc)
+                continue
+            err.close()
+            if err.code == 200:
+                raise RangeUnsupportedError("HTTP 200")
+            raise
+    raise RuntimeError(f"Too many redirects for {url}")
+
+
+def _fetch_range_bytes(resolved_url: str, start: int, end: int, timeout: int = 20) -> bytes:
+    with _open_range_no_redirect(resolved_url, start, end, timeout) as resp:
+        if resp.getcode() == 200:
+            raise RangeUnsupportedError("Server returned HTTP 200 for Range request")
+        if resp.getcode() != 206:
+            raise RuntimeError(f"HTTP {resp.getcode()} reading Range {start}-{end}")
+        data = resp.read()
+    expected = end - start + 1
+    if len(data) != expected:
+        raise EOFError(f"Short Range read: expected {expected}, got {len(data)}")
+    return data
+
+
+def fetch_remote_zip_index(zip_url: str, timeout: int = 15) -> Dict[str, Any]:
+    resolved_url, total_size = _resolve_range_target(zip_url, timeout)
+    if total_size < 22:
+        raise RuntimeError(f"Remote file too small to be ZIP ({total_size} bytes)")
+
+    tail_start = max(0, total_size - 65557)
+    tail = _fetch_range_bytes(resolved_url, tail_start, total_size - 1, timeout)
+
+    eocd_pos = -1
+    for i in range(len(tail) - 22, -1, -1):
+        if tail[i:i + 4] == b"PK\x05\x06":
+            comment_len = struct.unpack_from("<H", tail, i + 20)[0]
+            if i + 22 + comment_len <= len(tail):
+                eocd_pos = i
+                break
+    if eocd_pos < 0:
+        raise RuntimeError("ZIP EOCD not found")
+
+    _, _, entries_disk, total_entries, cd_size, cd_offset = struct.unpack_from("<HHHHII", tail, eocd_pos + 4)
+    if cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF or entries_disk == 0xFFFF or total_entries == 0xFFFF:
+        loc_pos = eocd_pos - 20
+        if loc_pos < 0 or tail[loc_pos:loc_pos + 4] != b"PK\x06\x07":
+            raise RuntimeError("ZIP64 EOCD Locator not found")
+        zip64_offset = struct.unpack_from("<Q", tail, loc_pos + 8)[0]
+        z64 = _fetch_range_bytes(resolved_url, zip64_offset, zip64_offset + 55, timeout)
+        if len(z64) < 56 or z64[:4] != b"PK\x06\x06":
+            raise RuntimeError("Invalid ZIP64 EOCD")
+        cd_size, cd_offset = struct.unpack_from("<QQ", z64, 40)
+
+    if cd_offset + cd_size > total_size or cd_size > 64 * 1024 * 1024:
+        raise RuntimeError("Invalid ZIP Central Directory bounds")
+
+    if cd_offset >= tail_start and (cd_offset - tail_start) + cd_size <= len(tail):
+        rel = cd_offset - tail_start
+        cd_bytes = tail[rel:rel + cd_size]
+    else:
+        cd_bytes = _fetch_range_bytes(resolved_url, cd_offset, cd_offset + cd_size - 1, timeout)
+
+    entries: Dict[str, Dict[str, Any]] = {}
+    pos = 0
+    while pos + 46 <= len(cd_bytes):
+        if cd_bytes[pos:pos + 4] != b"PK\x01\x02":
+            raise RuntimeError(f"Corrupt Central Directory at {pos}")
+        _, _, _, method, _, _, _, comp_size, uncomp_size, name_len, extra_len, comment_len, _, _, _, _, lh_offset = struct.unpack_from(
+            "<HHHHHHIIIHHHHHII", cd_bytes, pos + 4
+        )
+        name_start = pos + 46
+        extra_start = name_start + name_len
+        next_pos = extra_start + extra_len + comment_len
+        name = cd_bytes[name_start:extra_start].decode("utf-8", errors="replace").replace("\\", "/")
+
+        if extra_len >= 4 and (comp_size == 0xFFFFFFFF or uncomp_size == 0xFFFFFFFF or lh_offset == 0xFFFFFFFF):
+            ep = extra_start
+            extra_end = extra_start + extra_len
+            while ep + 4 <= extra_end:
+                hid, fsize = struct.unpack_from("<HH", cd_bytes, ep)
+                dp = ep + 4
+                if hid == 0x0001 and dp + fsize <= extra_end:
+                    fp = dp
+                    if uncomp_size == 0xFFFFFFFF and fp + 8 <= dp + fsize:
+                        uncomp_size = struct.unpack_from("<Q", cd_bytes, fp)[0]
+                        fp += 8
+                    if comp_size == 0xFFFFFFFF and fp + 8 <= dp + fsize:
+                        comp_size = struct.unpack_from("<Q", cd_bytes, fp)[0]
+                        fp += 8
+                    if lh_offset == 0xFFFFFFFF and fp + 8 <= dp + fsize:
+                        lh_offset = struct.unpack_from("<Q", cd_bytes, fp)[0]
+                    break
+                ep = dp + fsize
+
+        if name and not name.endswith("/"):
+            entries[name] = {
+                "offset": lh_offset,
+                "comp_size": comp_size,
+                "uncomp_size": uncomp_size,
+                "method": method,
+            }
+        pos = next_pos
+
+    manifest_json = None
+    m_entry = entries.get("manifest.json")
+    if m_entry and m_entry["comp_size"] <= 4 * 1024 * 1024:
+        m_off = m_entry["offset"]
+        m_comp = m_entry["comp_size"]
+        fetch_end = min(total_size - 1, m_off + 30 + 512 + m_comp)
+        window = _fetch_range_bytes(resolved_url, m_off, fetch_end, timeout)
+        if len(window) >= 30 and window[:4] == b"PK\x03\x04":
+            lh_nlen, lh_elen = struct.unpack_from("<HH", window, 26)
+            d_rel = 30 + lh_nlen + lh_elen
+            if d_rel + m_comp <= len(window):
+                raw = window[d_rel:d_rel + m_comp]
+            else:
+                raw = _fetch_range_bytes(resolved_url, m_off + d_rel, m_off + d_rel + m_comp - 1, timeout)
+            if m_entry["method"] == 0:
+                manifest_json = raw.decode("utf-8", errors="replace")
+            elif m_entry["method"] == 8:
+                manifest_json = zlib.decompress(raw, -zlib.MAX_WBITS).decode("utf-8", errors="replace")
+
+    return {
+        "zip_url": zip_url,
+        "total_size": total_size,
+        "entries": entries,
+        "manifest_json": manifest_json,
+    }
+
+
+def extract_apk_package_name(apk_path: Path) -> str:
+    """Extract package name from binary AndroidManifest.xml inside an APK."""
+    try:
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            data = zf.read("AndroidManifest.xml")
+        if len(data) < 16:
+            return ""
+        rtype, hdr_size, file_size = struct.unpack_from("<HHI", data, 0)
+        if rtype != 0x0003:
+            return ""
+        pos = hdr_size
+        strings: List[str] = []
+        while pos + 8 <= len(data):
+            ctype, chdr_size, csize = struct.unpack_from("<HHI", data, pos)
+            if csize < 8 or pos + csize > len(data):
+                break
+            if ctype == 0x0001 and pos + 28 <= len(data):
+                scount, _, flags, sstart, _ = struct.unpack_from("<IIIII", data, pos + 8)
+                is_utf8 = (flags & 0x100) != 0
+                offsets_base = pos + chdr_size
+                pool_base = pos + sstart
+                for i in range(scount):
+                    off = struct.unpack_from("<I", data, offsets_base + i * 4)[0]
+                    sp = pool_base + off
+                    if is_utf8:
+                        if sp >= len(data):
+                            strings.append("")
+                            continue
+                        u16len = data[sp]
+                        sp += 2 if (u16len & 0x80) else 1
+                        if sp >= len(data):
+                            strings.append("")
+                            continue
+                        u8len = data[sp]
+                        if u8len & 0x80:
+                            u8len = ((u8len & 0x7F) << 8) | data[sp + 1]
+                            sp += 2
+                        else:
+                            sp += 1
+                        strings.append(data[sp:sp + u8len].decode("utf-8", errors="replace"))
+                    else:
+                        if sp + 2 > len(data):
+                            strings.append("")
+                            continue
+                        u16len = struct.unpack_from("<H", data, sp)[0]
+                        if u16len & 0x8000:
+                            u16len = ((u16len & 0x7FFF) << 16) | struct.unpack_from("<H", data, sp + 2)[0]
+                            sp += 4
+                        else:
+                            sp += 2
+                        strings.append(data[sp:sp + u16len * 2].decode("utf-16-le", errors="replace"))
+            elif ctype == 0x0102 and pos + 36 <= len(data):
+                elem_name_idx = struct.unpack_from("<i", data, pos + 20)[0]
+                attr_count = struct.unpack_from("<H", data, pos + 28)[0]
+                elem_name = strings[elem_name_idx] if 0 <= elem_name_idx < len(strings) else ""
+                if elem_name == "manifest":
+                    attr_pos = pos + 36
+                    for _ in range(attr_count):
+                        if attr_pos + 20 > pos + csize:
+                            break
+                        _, name_idx, raw_val_idx, _, _, val_type, val_data = struct.unpack_from("<iiiHBBi", data, attr_pos)
+                        aname = strings[name_idx] if 0 <= name_idx < len(strings) else ""
+                        if aname == "package":
+                            idx = raw_val_idx if raw_val_idx >= 0 else (val_data if val_type == 3 else -1)
+                            if 0 <= idx < len(strings) and PKG_RE.match(strings[idx]):
+                                return strings[idx]
+                        attr_pos += 20
+            pos += csize
+    except Exception:
+        pass
+    return ""
 
 
 class FleetManager:
@@ -289,8 +541,8 @@ class FleetManager:
                 pkgs.add(line[len("package:"):].strip())
         return pkgs
 
-    def _branch_manifest(self, branch: str) -> Dict[int, str]:
-        """Return mapping of slot_id -> apk filename for the given cached branch."""
+    def _branch_manifest(self, branch: str) -> Dict[int, Dict[str, Any]]:
+        """Return mapping of slot_id -> metadata for the given cached branch."""
         if not branch or not BRANCH_RE.match(branch):
             return {}
         branch_dir = CACHE_DIR / branch
@@ -301,12 +553,15 @@ class FleetManager:
         if manifest_path.exists():
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                mapping: Dict[int, str] = {}
+                mapping: Dict[int, Dict[str, Any]] = {}
                 for item in manifest.get("slots", []):
                     sid = int(item["id"])
                     fname = str(item["file"])
-                    if (branch_dir / fname).exists():
-                        mapping[sid] = fname
+                    mapping[sid] = {
+                        "file": fname,
+                        "size": int(item.get("size", 0) or 0),
+                        "sha256": str(item.get("sha256", "") or ""),
+                    }
                 if mapping:
                     return mapping
             except (ValueError, KeyError, OSError):
@@ -316,46 +571,95 @@ class FleetManager:
             [p.name for p in branch_dir.iterdir() if p.is_file() and p.suffix.lower() == ".apk"],
             key=natural_sort_key,
         )
-        return {idx + 1: name for idx, name in enumerate(apks)}
+        return {idx + 1: {"file": name, "size": 0, "sha256": ""} for idx, name in enumerate(apks)}
+
+    def _load_pkg_cache(self, branch_dir: Path) -> Dict[str, str]:
+        p = branch_dir / "pkg_cache.json"
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {str(k): str(v) for k, v in data.items()}
+            except (ValueError, OSError):
+                pass
+        return {}
+
+    def _save_pkg_cache(self, branch_dir: Path, cache: Dict[str, str]) -> None:
+        try:
+            save_json_file(branch_dir / "pkg_cache.json", cache)
+        except OSError:
+            pass
 
     def get_clones(self) -> List[Dict[str, Any]]:
         installed_pkgs = self.list_installed_packages()
         active = self._active_branch()
         apk_map = self._branch_manifest(active)
+        branch_dir = (CACHE_DIR / active) if active else None
+        pkg_cache = self._load_pkg_cache(branch_dir) if branch_dir and branch_dir.is_dir() else {}
+        pkg_cache_dirty = False
 
         configured_slots = self.config.get("slots", [])
         slots_by_id: Dict[int, Dict[str, Any]] = {}
         result: List[Dict[str, Any]] = []
 
-        for raw in configured_slots:
-            sid = int(raw["id"])
-            pkg = str(raw["pkg"]).strip()
-            if not PKG_RE.match(pkg):
-                continue
-            apk_name = str(raw.get("apk") or apk_map.get(sid, ""))
-            entry = {
+        def build_entry(sid: int, configured_pkg: str, configured_apk: str) -> Dict[str, Any]:
+            nonlocal pkg_cache_dirty
+            meta = apk_map.get(sid, {})
+            apk_name = str(configured_apk or meta.get("file", ""))
+            exp_size = int(meta.get("size", 0) or 0)
+            exp_sha = str(meta.get("sha256", "") or "")
+
+            downloaded = False
+            apk_path = (branch_dir / apk_name) if (branch_dir and apk_name) else None
+            if apk_path and apk_path.is_file():
+                if exp_size <= 0 or apk_path.stat().st_size == exp_size:
+                    downloaded = True
+
+            pkg = ""
+            if downloaded and apk_path:
+                extracted_pkg = extract_apk_package_name(apk_path)
+                if extracted_pkg:
+                    pkg = extracted_pkg
+                    if pkg_cache.get(apk_name) != extracted_pkg:
+                        pkg_cache[apk_name] = extracted_pkg
+                        pkg_cache_dirty = True
+            if not pkg and apk_name in pkg_cache:
+                pkg = pkg_cache[apk_name]
+            if not pkg and configured_pkg and not configured_pkg.startswith("com.example.") and not configured_pkg.endswith(".unmapped"):
+                pkg = configured_pkg
+            if not pkg:
+                pkg = f"chua-tai.{apk_name}" if apk_name else f"slot.{sid}.unmapped"
+
+            is_real_pkg = bool(PKG_RE.match(pkg) and not pkg.startswith("chua-tai.") and not pkg.endswith(".unmapped"))
+            return {
                 "id": sid,
                 "pkg": pkg,
                 "apk": apk_name,
-                "installed": pkg in installed_pkgs,
+                "expected_size": exp_size,
+                "expected_sha256": exp_sha,
+                "downloaded": downloaded,
+                "installed": (pkg in installed_pkgs) if is_real_pkg else False,
                 "needs_update": False,
             }
+
+        for raw in configured_slots:
+            sid = int(raw["id"])
+            pkg = str(raw.get("pkg", "")).strip()
+            if pkg and not PKG_RE.match(pkg):
+                pkg = ""
+            # Only fill configured slots when no manifest is present, or if manifest has this slot
+            if apk_map and sid not in apk_map:
+                continue
+            entry = build_entry(sid, pkg, str(raw.get("apk", "") or ""))
             slots_by_id[sid] = entry
             result.append(entry)
 
-        # Include extra APKs from manifest if not explicitly configured in config.json
-        for sid, apk_name in sorted(apk_map.items()):
+        for sid in sorted(apk_map.keys()):
             if sid not in slots_by_id:
-                placeholder_pkg = f"slot.{sid}.unmapped"
-                result.append(
-                    {
-                        "id": sid,
-                        "pkg": placeholder_pkg,
-                        "apk": apk_name,
-                        "installed": False,
-                        "needs_update": False,
-                    }
-                )
+                result.append(build_entry(sid, "", ""))
+
+        if pkg_cache_dirty and branch_dir and branch_dir.is_dir():
+            self._save_pkg_cache(branch_dir, pkg_cache)
 
         result.sort(key=lambda x: x["id"])
         return result
@@ -438,6 +742,169 @@ class FleetManager:
         except (urllib.error.URLError, TimeoutError):
             return {}
 
+    def _clean_other_branch_apks(self, active_branch: str) -> None:
+        for child in CACHE_DIR.iterdir():
+            if child.is_dir() and child.name != active_branch:
+                for f in child.iterdir():
+                    if f.is_file() and f.suffix.lower() in (".apk", ".part"):
+                        f.unlink(missing_ok=True)
+            elif child.is_file() and child.suffix.lower() in (".zip", ".part"):
+                child.unlink(missing_ok=True)
+
+    def _prune_stale_apks(self, branch_dir: Path, manifest: Dict[str, Any]) -> None:
+        slots = manifest.get("slots", [])
+        expected = {str(s["file"]): (int(s.get("size", 0) or 0), str(s.get("sha256", "") or "")) for s in slots if "file" in s}
+        for f in branch_dir.iterdir():
+            if f.is_file() and f.suffix.lower() == ".apk":
+                if f.name not in expected:
+                    f.unlink(missing_ok=True)
+                    continue
+                exp_size, exp_sha = expected[f.name]
+                if exp_size > 0 and f.stat().st_size != exp_size:
+                    f.unlink(missing_ok=True)
+                    continue
+                if exp_sha and compute_sha256(f) != exp_sha.lower():
+                    f.unlink(missing_ok=True)
+
+    def _download_remote_zip_entry(
+        self,
+        zip_url: str,
+        fname: str,
+        entry: Dict[str, Any],
+        dest_path: Path,
+        expected_sha256: str,
+        slot_id: int = 0,
+        threads: int = 6,
+    ) -> None:
+        method = int(entry.get("method", 0))
+        if method not in (0, 8):
+            raise RuntimeError(f"Unsupported ZIP compression method {method} for {fname}")
+
+        resolved_url, _ = _resolve_range_target(zip_url, timeout=20)
+        offset = int(entry["offset"])
+        comp_size = int(entry["comp_size"])
+        lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=20)
+        if len(lh) < 30 or lh[:4] != b"PK\x03\x04":
+            raise RuntimeError(f"Invalid ZIP local header for {fname}")
+        lh_nlen, lh_elen = struct.unpack_from("<HH", lh, 26)
+        data_start = offset + 30 + lh_nlen + lh_elen
+
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        final_part = Path(str(dest_path) + ".part")
+        raw_part = Path(str(dest_path) + ".deflate.part") if method == 8 else final_part
+        final_part.unlink(missing_ok=True)
+        raw_part.unlink(missing_ok=True)
+
+        url_lock = threading.Lock()
+        active_url = [resolved_url]
+        prog_lock = threading.Lock()
+        downloaded = [0]
+        last_emit = [time.monotonic()]
+        start_t = time.monotonic()
+
+        try:
+            if comp_size == 0:
+                raw_part.write_bytes(b"")
+            else:
+                with raw_part.open("wb") as f:
+                    f.truncate(comp_size)
+
+                num_threads = 1 if comp_size < 4 * 1024 * 1024 else max(1, min(threads, 8))
+                chunk_size = (comp_size + num_threads - 1) // num_threads
+                slices: List[Tuple[int, int]] = []
+                for t in range(num_threads):
+                    rel_start = t * chunk_size
+                    if rel_start >= comp_size:
+                        break
+                    rel_end = min(comp_size - 1, (t + 1) * chunk_size - 1)
+                    slices.append((rel_start, rel_end - rel_start + 1))
+
+                def fetch_slice(rel_start: int, expected_len: int) -> None:
+                    done = 0
+                    last_err: Optional[Exception] = None
+                    for attempt in range(4):
+                        if done >= expected_len:
+                            return
+                        r_start = data_start + rel_start + done
+                        r_end = data_start + rel_start + expected_len - 1
+                        try:
+                            with url_lock:
+                                cur_url = active_url[0]
+                            try:
+                                resp = _open_range_no_redirect(cur_url, r_start, r_end, timeout=30)
+                            except urllib.error.HTTPError as he:
+                                if he.code in (403, 410):
+                                    he.close()
+                                    new_url, _ = _resolve_range_target(zip_url, timeout=20)
+                                    with url_lock:
+                                        active_url[0] = new_url
+                                    resp = _open_range_no_redirect(new_url, r_start, r_end, timeout=30)
+                                else:
+                                    raise
+                            with resp:
+                                code = resp.getcode()
+                                if code == 200:
+                                    raise RangeUnsupportedError("HTTP 200")
+                                if code != 206:
+                                    raise RuntimeError(f"HTTP {code} downloading Range")
+                                with raw_part.open("r+b") as wf:
+                                    wf.seek(rel_start + done)
+                                    while done < expected_len:
+                                        buf = resp.read(min(131072, expected_len - done))
+                                        if not buf:
+                                            break
+                                        wf.write(buf)
+                                        n = len(buf)
+                                        done += n
+                                        with prog_lock:
+                                            downloaded[0] += n
+                                            now = time.monotonic()
+                                            if now - last_emit[0] >= 0.25:
+                                                last_emit[0] = now
+                                                elapsed = max(0.05, now - start_t)
+                                                speed = (downloaded[0] / (1024 * 1024)) / elapsed
+                                                pct = 10 + int((downloaded[0] / comp_size) * 65)
+                                                mb_d = downloaded[0] // (1024 * 1024)
+                                                mb_t = max(1, comp_size // (1024 * 1024))
+                                                self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
+                            if done == expected_len:
+                                return
+                            last_err = EOFError(f"Short chunk {done}/{expected_len}")
+                        except RangeUnsupportedError:
+                            raise
+                        except Exception as exc:
+                            last_err = exc
+                        if attempt < 3:
+                            time.sleep(0.3 * (attempt + 1))
+                    raise last_err or RuntimeError("Failed Range slice download")
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(slices)) as pool:
+                    futs = [pool.submit(fetch_slice, rs, el) for rs, el in slices]
+                    for fut in concurrent.futures.as_completed(futs):
+                        fut.result()
+
+            if method == 8:
+                decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+                with raw_part.open("rb") as rf, final_part.open("wb") as wf:
+                    while True:
+                        chunk = rf.read(131072)
+                        if not chunk:
+                            break
+                        wf.write(decomp.decompress(chunk))
+                    wf.write(decomp.flush())
+                raw_part.unlink(missing_ok=True)
+
+            if self.config.get("verify_sha256", True) and expected_sha256:
+                actual = compute_sha256(final_part)
+                if actual != expected_sha256.lower():
+                    raise ValueError(f"SHA-256 mismatch for {fname}: expected {expected_sha256}, got {actual}")
+
+            final_part.replace(dest_path)
+        except Exception:
+            raw_part.unlink(missing_ok=True)
+            final_part.unlink(missing_ok=True)
+            raise
+
     def _action_switch(self, branch: str) -> None:
         if not BRANCH_RE.match(branch):
             raise ValueError(f"Invalid branch name: {branch}")
@@ -451,6 +918,54 @@ class FleetManager:
         url = f"https://github.com/{repo}/releases/download/{tag}/{zip_name}"
         zip_path = CACHE_DIR / zip_name
         extract_dir = CACHE_DIR / branch
+
+        self._clean_other_branch_apks(branch)
+
+        self.add_log(f"Reading index for {branch} (HTTP Range)...")
+        self.set_progress(True, 20, f"ĐANG ĐỌC MỤC LỤC {branch}")
+        try:
+            idx = fetch_remote_zip_index(url, timeout=15)
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            save_json_file(
+                extract_dir / "remote_index.json",
+                {"zip_url": url, "total_size": idx["total_size"], "entries": idx["entries"]},
+            )
+
+            manifest_obj: Optional[Dict[str, Any]] = None
+            if idx.get("manifest_json"):
+                try:
+                    parsed = json.loads(idx["manifest_json"])
+                    if isinstance(parsed, dict) and isinstance(parsed.get("slots"), list):
+                        manifest_obj = parsed
+                except ValueError:
+                    manifest_obj = None
+
+            if manifest_obj is None:
+                apk_names = sorted(
+                    [k for k in idx["entries"].keys() if k.lower().endswith(".apk") and "/" not in k],
+                    key=natural_sort_key,
+                )
+                manifest_obj = {
+                    "branch": branch,
+                    "label": branch,
+                    "slots": [
+                        {
+                            "id": i + 1,
+                            "file": fn,
+                            "size": idx["entries"][fn]["uncomp_size"],
+                            "sha256": "",
+                        }
+                        for i, fn in enumerate(apk_names)
+                    ],
+                }
+
+            save_json_file(extract_dir / "manifest.json", manifest_obj)
+            self._prune_stale_apks(extract_dir, manifest_obj)
+            self._set_active_branch(branch)
+            self.add_log(f"Switched active branch to '{branch}' (on-demand Range mode).")
+            return
+        except RangeUnsupportedError:
+            self.add_log("Server does not support HTTP Range; falling back to full .zip download.")
 
         self.add_log(f"Downloading {branch}...")
         self.set_progress(True, 10, f"DOWNLOADING {branch}")
@@ -500,23 +1015,47 @@ class FleetManager:
         apk_path = (branch_dir / apk_name).resolve()
         if os.path.commonpath([str(branch_dir.resolve()), str(apk_path)]) != str(branch_dir.resolve()):
             raise ValueError("Invalid APK path.")
+
+        exp_size = int(slot.get("expected_size", 0) or 0)
+        if not apk_path.exists() or (exp_size > 0 and apk_path.stat().st_size != exp_size):
+            ridx_path = branch_dir / "remote_index.json"
+            if not ridx_path.is_file():
+                raise ValueError(f"APK file missing and no remote_index.json: {apk_path}")
+            ridx = json.loads(ridx_path.read_text(encoding="utf-8"))
+            entry = ridx.get("entries", {}).get(apk_name)
+            if not entry:
+                raise ValueError(f"{apk_name} not found in remote_index.json for branch '{branch}'.")
+            zip_url = str(ridx.get("zip_url") or f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip")
+            self.add_log(f"Downloading {apk_name} on-demand (6 threads)...")
+            self._download_remote_zip_entry(
+                zip_url=zip_url,
+                fname=apk_name,
+                entry=entry,
+                dest_path=apk_path,
+                expected_sha256=str(slot.get("expected_sha256", "") or ""),
+                slot_id=int(slot["id"]),
+                threads=6,
+            )
+            extracted_pkg = extract_apk_package_name(apk_path)
+            if extracted_pkg:
+                pkg_cache = self._load_pkg_cache(branch_dir)
+                pkg_cache[apk_name] = extracted_pkg
+                self._save_pkg_cache(branch_dir, pkg_cache)
+                slot["pkg"] = extracted_pkg
+
         if not apk_path.exists():
             raise ValueError(f"APK file missing: {apk_path}")
         return apk_path
 
     def _install_slot(self, slot: Dict[str, Any]) -> None:
-        pkg = slot["pkg"]
-        if not PKG_RE.match(pkg):
-            raise ValueError(f"Invalid package name: {pkg}")
-        if pkg.endswith(".unmapped"):
-            raise ValueError(f"Slot #{slot['id']} has no package mapped in config.json.")
-
         apk_path = self._resolve_slot_apk(slot)
+        pkg = str(slot.get("pkg", "") or apk_path.name)
         self.add_log(f"Installing Slot #{slot['id']} ({pkg}) using {apk_path.name}...")
 
         if self.dry_run:
             time.sleep(0.4)
-            self.sim_installed.add(pkg)
+            if PKG_RE.match(pkg) and not pkg.startswith("chua-tai."):
+                self.sim_installed.add(pkg)
             self.add_log(f"[DRY-RUN] Installed Slot #{slot['id']} ({pkg}).")
             return
 
@@ -549,7 +1088,7 @@ class FleetManager:
     def _action_install_more(self, qty: int) -> None:
         if qty < 1:
             raise ValueError("Quantity must be at least 1.")
-        targets = [s for s in self.get_clones() if not s["installed"] and not s["pkg"].endswith(".unmapped")][:qty]
+        targets = [s for s in self.get_clones() if not s["installed"] and s.get("apk")][:qty]
         if not targets:
             self.add_log("No available un-installed slots to deploy.")
             return
@@ -562,7 +1101,7 @@ class FleetManager:
         self.add_log(f"Batch deploy completed ({total} slot(s)).")
 
     def _action_update_all(self) -> None:
-        targets = [s for s in self.get_clones() if s["installed"] and not s["pkg"].endswith(".unmapped")]
+        targets = [s for s in self.get_clones() if s["installed"] and s.get("apk")]
         if not targets:
             self.add_log("No installed slots to update.")
             return
