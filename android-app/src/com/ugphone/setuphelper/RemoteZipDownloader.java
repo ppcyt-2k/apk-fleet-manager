@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.CRC32;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
@@ -34,10 +35,18 @@ public final class RemoteZipDownloader {
     private static final String USER_AGENT = "HoTroSetupUgphone/1.1";
     private static final Pattern CONTENT_RANGE_PATTERN =
             Pattern.compile("bytes\\s+\\d+-\\d+/(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CONTENT_RANGE_SPAN_PATTERN =
+            Pattern.compile("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", Pattern.CASE_INSENSITIVE);
     private static final long EOCD_SCAN_MAX = 65557L;
 
     public static class RangeUnsupportedException extends IOException {
         public RangeUnsupportedException(String message) {
+            super(message);
+        }
+    }
+
+    private static class ChecksumMismatchException extends IOException {
+        ChecksumMismatchException(String message) {
             super(message);
         }
     }
@@ -48,6 +57,7 @@ public final class RemoteZipDownloader {
         public long compSize;
         public long uncompSize;
         public int method;
+        public long crc32 = -1L;
     }
 
     public static class RemoteZipIndex {
@@ -143,6 +153,7 @@ public final class RemoteZipDownloader {
             }
             int flags = u16(cdBytes, pos + 8);
             int method = u16(cdBytes, pos + 10);
+            long crc32 = u32(cdBytes, pos + 16);
             long compSize = u32(cdBytes, pos + 20);
             long uncompSize = u32(cdBytes, pos + 24);
             int nameLen = u16(cdBytes, pos + 28);
@@ -192,6 +203,7 @@ public final class RemoteZipDownloader {
                 RemoteZipEntry entry = new RemoteZipEntry();
                 entry.name = name;
                 entry.method = method;
+                entry.crc32 = crc32;
                 entry.compSize = compSize;
                 entry.uncompSize = uncompSize;
                 entry.localHeaderOffset = localHeaderOffset;
@@ -211,6 +223,24 @@ public final class RemoteZipDownloader {
     }
 
     public static void downloadEntry(
+            final String zipUrl,
+            final RemoteZipEntry entry,
+            File destFile,
+            String expectedSha256,
+            int threads,
+            final ProgressListener listener) throws Exception {
+        try {
+            downloadEntryOnce(zipUrl, entry, destFile, expectedSha256, threads, listener);
+        } catch (ChecksumMismatchException cme) {
+            if (threads > 1) {
+                downloadEntryOnce(zipUrl, entry, destFile, expectedSha256, 1, listener);
+            } else {
+                throw cme;
+            }
+        }
+    }
+
+    private static void downloadEntryOnce(
             final String zipUrl,
             final RemoteZipEntry entry,
             File destFile,
@@ -342,10 +372,22 @@ public final class RemoteZipDownloader {
                 }
             }
 
+            if (entry.crc32 >= 0L) {
+                long actualCrc = computeCrc32(finalPartFile);
+                if (actualCrc != (entry.crc32 & 0xFFFFFFFFL)) {
+                    throw new ChecksumMismatchException(String.format(
+                            Locale.US,
+                            "Sai mã CRC-32 cho %s (kỳ vọng %08x, nhận %08x)",
+                            entry.name,
+                            entry.crc32 & 0xFFFFFFFFL,
+                            actualCrc));
+                }
+            }
+
             if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
                 String actual = computeSha256(finalPartFile);
                 if (!expectedSha256.trim().equalsIgnoreCase(actual)) {
-                    throw new IOException("Sai mã SHA-256 cho " + entry.name + " (nhận " + actual + ")");
+                    throw new ChecksumMismatchException("Sai mã SHA-256 cho " + entry.name + " (nhận " + actual + ")");
                 }
             }
 
@@ -406,6 +448,7 @@ public final class RemoteZipDownloader {
                 if (code != 206) {
                     throw new IOException("HTTP " + code + " during Range download");
                 }
+                verifyContentRange(conn.getHeaderField("Content-Range"), reqRemoteStart, reqRemoteEnd);
 
                 try (InputStream in = conn.getInputStream();
                      RandomAccessFile raf = new RandomAccessFile(targetFile, "rw")) {
@@ -560,6 +603,7 @@ public final class RemoteZipDownloader {
             if (code != 206) {
                 throw new IOException("HTTP " + code + " reading Range bytes=" + start + "-" + end);
             }
+            verifyContentRange(conn.getHeaderField("Content-Range"), start, end);
             long expected = end - start + 1L;
             try (InputStream in = conn.getInputStream();
                  ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(expected, 1024L * 1024L))) {
@@ -595,6 +639,35 @@ public final class RemoteZipDownloader {
         conn.setRequestProperty("Accept-Encoding", "identity");
         conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
         return conn;
+    }
+
+    private static void verifyContentRange(String contentRange, long expectedStart, long expectedEnd) throws IOException {
+        if (contentRange == null) {
+            throw new IOException("Missing Content-Range header in HTTP 206 response.");
+        }
+        Matcher m = CONTENT_RANGE_SPAN_PATTERN.matcher(contentRange.trim());
+        if (!m.find()) {
+            throw new IOException("Invalid Content-Range header: " + contentRange);
+        }
+        long actualStart = Long.parseLong(m.group(1));
+        long actualEnd = Long.parseLong(m.group(2));
+        if (actualStart != expectedStart || actualEnd < expectedStart) {
+            throw new IOException(
+                    "Content-Range mismatch: requested " + expectedStart + "-" + expectedEnd
+                            + ", got " + actualStart + "-" + actualEnd);
+        }
+    }
+
+    private static long computeCrc32(File file) throws IOException {
+        CRC32 crc = new CRC32();
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[262144];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                crc.update(buf, 0, n);
+            }
+        }
+        return crc.getValue() & 0xFFFFFFFFL;
     }
 
     private static String computeSha256(File file) throws Exception {

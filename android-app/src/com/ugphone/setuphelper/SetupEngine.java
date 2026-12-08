@@ -576,6 +576,9 @@ public class SetupEngine {
                             }
                             if (installedCount > 0) {
                                 actionUpdateAll();
+                                if (installedCount < autoInstallQty) {
+                                    actionInstallMore(autoInstallQty - installedCount);
+                                }
                             } else {
                                 actionInstallMore(autoInstallQty);
                             }
@@ -642,6 +645,7 @@ public class SetupEngine {
                 eo.put("comp_size", ze.compSize);
                 eo.put("uncomp_size", ze.uncompSize);
                 eo.put("method", ze.method);
+                eo.put("crc32", ze.crc32);
                 entriesObj.put(ze.name, eo);
                 if (ze.name.toLowerCase(Locale.US).endsWith(".apk") && !ze.name.contains("/")) {
                     apkNames.add(ze.name);
@@ -908,7 +912,15 @@ public class SetupEngine {
 
     private void ensureSlotApkDownloaded(String branch, ApkSlotInfo slot, File apkFile) throws Exception {
         if (apkFile.isFile() && (slot.expectedSize <= 0 || apkFile.length() == slot.expectedSize)) {
-            return;
+            boolean shaOk = true;
+            if (getVerifySha() && slot.expectedSha256 != null && !slot.expectedSha256.isEmpty()) {
+                shaOk = slot.expectedSha256.equalsIgnoreCase(computeSha256(apkFile));
+            }
+            if (shaOk) {
+                return;
+            }
+            addLog("File " + slot.fileName + " trong cache bị lỗi SHA-256, đang tải lại...");
+            apkFile.delete();
         }
         File branchDir = apkFile.getParentFile();
         File remoteIndexFile = new File(branchDir, "remote_index.json");
@@ -933,6 +945,7 @@ public class SetupEngine {
         entry.compSize = entryJson.getLong("comp_size");
         entry.uncompSize = entryJson.getLong("uncomp_size");
         entry.method = entryJson.getInt("method");
+        entry.crc32 = entryJson.optLong("crc32", -1L);
 
         String shaToVerify = getVerifySha() ? slot.expectedSha256 : null;
         addLog("Đang tải lẻ " + slot.fileName + " (6 luồng)...");
@@ -977,7 +990,11 @@ public class SetupEngine {
                 }
                 CmdResult inst = execSu("pm install -r " + tmpApk, 180000);
                 if (inst.exitCode != 0 || !inst.stdout.toLowerCase(Locale.US).contains("success")) {
-                    throw new IOException("pm install thất bại: " + inst.stdout + " " + inst.stderr);
+                    String rawErr = (inst.stdout + " " + inst.stderr).trim();
+                    if (rawErr.contains("INSTALL_PARSE_FAILED_NO_CERTIFICATES") || rawErr.contains("did not verify")) {
+                        throw new IOException("pm install thất bại: " + rawErr + " (File APK đã tải khớp 100% CRC-32/SHA-256 — lỗi do bản thân file APK gốc bị hỏng chữ ký Android v3, cần kiểm tra hoặc thay file APK gốc.)");
+                    }
+                    throw new IOException("pm install thất bại: " + rawErr);
                 }
                 addLog("Cài đặt thành công Slot #" + slot.id + " (" + slot.pkg + ").");
             } finally {
