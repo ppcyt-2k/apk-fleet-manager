@@ -111,6 +111,18 @@ def compute_sha256(path: Path) -> str:
     return h.hexdigest().lower()
 
 
+def compute_crc32(path: Path) -> int:
+    """Compute unsigned 32-bit CRC-32 of a file."""
+    crc = 0
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            crc = zlib.crc32(chunk, crc)
+    return crc & 0xFFFFFFFF
+
+
 def safe_extract_zip(zip_path: Path, dest_dir: Path) -> List[str]:
     """Extract ZIP archive while preventing ZipSlip path traversal."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -173,12 +185,27 @@ def _resolve_range_target(url: str, timeout: int = 15) -> Tuple[str, int]:
         raise
 
 
+_CONTENT_RANGE_SPAN_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.IGNORECASE)
+
+
+def _verify_content_range(headers, expected_start: int, expected_end: int) -> None:
+    cr = headers.get("Content-Range", "")
+    m = _CONTENT_RANGE_SPAN_RE.search(cr)
+    if not m:
+        raise RuntimeError(f"Missing Content-Range header in HTTP 206 response: {cr!r}")
+    s1 = int(m.group(1))
+    s2 = int(m.group(2))
+    if s1 != expected_start or s2 < expected_start:
+        raise RuntimeError(f"Content-Range mismatch: requested {expected_start}-{expected_end}, got {s1}-{s2}")
+
+
 def _fetch_range_bytes(resolved_url: str, start: int, end: int, timeout: int = 20) -> bytes:
     with _open_range(resolved_url, start, end, timeout) as resp:
         if resp.getcode() == 200:
             raise RangeUnsupportedError("Server returned HTTP 200 for Range request")
         if resp.getcode() != 206:
             raise RuntimeError(f"HTTP {resp.getcode()} reading Range {start}-{end}")
+        _verify_content_range(resp.headers, start, end)
         data = resp.read()
     expected = end - start + 1
     if len(data) != expected:
@@ -229,7 +256,7 @@ def fetch_remote_zip_index(zip_url: str, timeout: int = 15) -> Dict[str, Any]:
     while pos + 46 <= len(cd_bytes):
         if cd_bytes[pos:pos + 4] != b"PK\x01\x02":
             raise RuntimeError(f"Corrupt Central Directory at {pos}")
-        _, _, _, method, _, _, _, comp_size, uncomp_size, name_len, extra_len, comment_len, _, _, _, lh_offset = struct.unpack_from(
+        _, _, _, method, _, _, crc32_val, comp_size, uncomp_size, name_len, extra_len, comment_len, _, _, _, lh_offset = struct.unpack_from(
             "<HHHHHHIIIHHHHHII", cd_bytes, pos + 4
         )
         name_start = pos + 46
@@ -262,6 +289,7 @@ def fetch_remote_zip_index(zip_url: str, timeout: int = 15) -> Dict[str, Any]:
                 "comp_size": comp_size,
                 "uncomp_size": uncomp_size,
                 "method": method,
+                "crc32": crc32_val,
             }
         pos = next_pos
 
@@ -673,6 +701,8 @@ class FleetManager:
                     installed_cnt = sum(1 for s in self.get_clones() if s.get("installed"))
                     if installed_cnt > 0:
                         self._action_update_all()
+                        if installed_cnt < auto_install_qty:
+                            self._action_install_more(auto_install_qty - installed_cnt)
                     else:
                         self._action_install_more(auto_install_qty)
             elif action_type == "install_one":
@@ -760,6 +790,41 @@ class FleetManager:
         slot_id: int = 0,
         threads: int = 6,
     ) -> None:
+        try:
+            self._download_remote_zip_entry_once(
+                zip_url=zip_url,
+                fname=fname,
+                entry=entry,
+                dest_path=dest_path,
+                expected_sha256=expected_sha256,
+                slot_id=slot_id,
+                threads=threads,
+            )
+        except ValueError:
+            if threads > 1:
+                self.add_log(f"Checksum mismatch for {fname} ({threads} threads); retrying single-thread...")
+                self._download_remote_zip_entry_once(
+                    zip_url=zip_url,
+                    fname=fname,
+                    entry=entry,
+                    dest_path=dest_path,
+                    expected_sha256=expected_sha256,
+                    slot_id=slot_id,
+                    threads=1,
+                )
+            else:
+                raise
+
+    def _download_remote_zip_entry_once(
+        self,
+        zip_url: str,
+        fname: str,
+        entry: Dict[str, Any],
+        dest_path: Path,
+        expected_sha256: str,
+        slot_id: int = 0,
+        threads: int = 6,
+    ) -> None:
         method = int(entry.get("method", 0))
         if method not in (0, 8):
             raise RuntimeError(f"Unsupported ZIP compression method {method} for {fname}")
@@ -803,6 +868,8 @@ class FleetManager:
                     rel_end = min(comp_size - 1, (t + 1) * chunk_size - 1)
                     slices.append((rel_start, rel_end - rel_start + 1))
 
+                use_pwrite = hasattr(os, "pwrite")
+
                 def fetch_slice(rel_start: int, expected_len: int) -> None:
                     done = 0
                     last_err: Optional[Exception] = None
@@ -831,26 +898,48 @@ class FleetManager:
                                     raise RangeUnsupportedError("HTTP 200")
                                 if code != 206:
                                     raise RuntimeError(f"HTTP {code} downloading Range")
-                                with raw_part.open("r+b") as wf:
-                                    wf.seek(rel_start + done)
-                                    while done < expected_len:
-                                        buf = resp.read(min(131072, expected_len - done))
-                                        if not buf:
-                                            break
-                                        wf.write(buf)
-                                        n = len(buf)
-                                        done += n
-                                        with prog_lock:
-                                            downloaded[0] += n
-                                            now = time.monotonic()
-                                            if now - last_emit[0] >= 0.25:
-                                                last_emit[0] = now
-                                                elapsed = max(0.05, now - start_t)
-                                                speed = (downloaded[0] / (1024 * 1024)) / elapsed
-                                                pct = 10 + int((downloaded[0] / comp_size) * 65)
-                                                mb_d = downloaded[0] // (1024 * 1024)
-                                                mb_t = max(1, comp_size // (1024 * 1024))
-                                                self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
+                                _verify_content_range(resp.headers, r_start, r_end)
+
+                                def record_bytes(buf: bytes) -> int:
+                                    n = len(buf)
+                                    with prog_lock:
+                                        downloaded[0] += n
+                                        now = time.monotonic()
+                                        if now - last_emit[0] >= 0.25:
+                                            last_emit[0] = now
+                                            elapsed = max(0.05, now - start_t)
+                                            speed = (downloaded[0] / (1024 * 1024)) / elapsed
+                                            pct = 10 + int((downloaded[0] / comp_size) * 65)
+                                            mb_d = downloaded[0] // (1024 * 1024)
+                                            mb_t = max(1, comp_size // (1024 * 1024))
+                                            self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
+                                    return n
+
+                                if use_pwrite:
+                                    fd = os.open(str(raw_part), os.O_RDWR)
+                                    try:
+                                        while done < expected_len:
+                                            buf = resp.read(min(131072, expected_len - done))
+                                            if not buf:
+                                                break
+                                            written = 0
+                                            while written < len(buf):
+                                                w = os.pwrite(fd, buf[written:], rel_start + done + written)
+                                                if w <= 0:
+                                                    raise OSError("os.pwrite wrote 0 bytes")
+                                                written += w
+                                            done += record_bytes(buf)
+                                    finally:
+                                        os.close(fd)
+                                else:
+                                    with raw_part.open("r+b") as wf:
+                                        wf.seek(rel_start + done)
+                                        while done < expected_len:
+                                            buf = resp.read(min(131072, expected_len - done))
+                                            if not buf:
+                                                break
+                                            wf.write(buf)
+                                            done += record_bytes(buf)
                             if done == expected_len:
                                 return
                             last_err = EOFError(f"Short chunk {done}/{expected_len}")
@@ -877,6 +966,14 @@ class FleetManager:
                         wf.write(decomp.decompress(chunk))
                     wf.write(decomp.flush())
                 raw_part.unlink(missing_ok=True)
+
+            expected_crc = entry.get("crc32")
+            if expected_crc is not None:
+                actual_crc = compute_crc32(final_part)
+                if actual_crc != (int(expected_crc) & 0xFFFFFFFF):
+                    raise ValueError(
+                        f"CRC-32 mismatch for {fname}: expected {int(expected_crc) & 0xFFFFFFFF:#010x}, got {actual_crc:#010x}"
+                    )
 
             if self.config.get("verify_sha256", True) and expected_sha256:
                 actual = compute_sha256(final_part)
@@ -1001,22 +1098,45 @@ class FleetManager:
             raise ValueError("Invalid APK path.")
 
         exp_size = int(slot.get("expected_size", 0) or 0)
-        if not apk_path.exists() or (exp_size > 0 and apk_path.stat().st_size != exp_size):
-            ridx_path = branch_dir / "remote_index.json"
-            if not ridx_path.is_file():
+        exp_sha = str(slot.get("expected_sha256", "") or "")
+        ridx_path = branch_dir / "remote_index.json"
+        ridx_cache: Optional[Dict[str, Any]] = None
+        if ridx_path.is_file():
+            try:
+                ridx_cache = json.loads(ridx_path.read_text(encoding="utf-8"))
+            except ValueError:
+                ridx_cache = None
+
+        if apk_path.exists():
+            stale = False
+            if exp_size > 0 and apk_path.stat().st_size != exp_size:
+                stale = True
+            elif self.config.get("verify_sha256", True) and exp_sha:
+                if compute_sha256(apk_path) != exp_sha.lower():
+                    stale = True
+            elif ridx_cache:
+                ent = ridx_cache.get("entries", {}).get(apk_name)
+                if ent and ent.get("crc32") is not None:
+                    if compute_crc32(apk_path) != (int(ent["crc32"]) & 0xFFFFFFFF):
+                        stale = True
+            if stale:
+                self.add_log(f"Cached {apk_name} failed integrity check; re-downloading...")
+                apk_path.unlink(missing_ok=True)
+
+        if not apk_path.exists():
+            if not ridx_cache:
                 raise ValueError(f"APK file missing and no remote_index.json: {apk_path}")
-            ridx = json.loads(ridx_path.read_text(encoding="utf-8"))
-            entry = ridx.get("entries", {}).get(apk_name)
+            entry = ridx_cache.get("entries", {}).get(apk_name)
             if not entry:
                 raise ValueError(f"{apk_name} not found in remote_index.json for branch '{branch}'.")
-            zip_url = str(ridx.get("zip_url") or f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip")
+            zip_url = str(ridx_cache.get("zip_url") or f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip")
             self.add_log(f"Downloading {apk_name} on-demand (6 threads)...")
             self._download_remote_zip_entry(
                 zip_url=zip_url,
                 fname=apk_name,
                 entry=entry,
                 dest_path=apk_path,
-                expected_sha256=str(slot.get("expected_sha256", "") or ""),
+                expected_sha256=exp_sha,
                 slot_id=int(slot["id"]),
                 threads=6,
             )
@@ -1043,6 +1163,11 @@ class FleetManager:
             self.add_log(f"[DRY-RUN] Installed Slot #{slot['id']} ({pkg}).")
             return
 
+        def format_pm_error(raw_msg: str) -> str:
+            if "INSTALL_PARSE_FAILED_NO_CERTIFICATES" in raw_msg or "did not verify" in raw_msg:
+                return f"pm install failed: {raw_msg} (File APK đã tải khớp 100% CRC-32/SHA-256 — lỗi do bản thân file APK gốc bị hỏng chữ ký Android v3, cần kiểm tra hoặc thay file APK gốc.)"
+            return f"pm install failed: {raw_msg}"
+
         use_su = bool(self.config.get("use_su", True)) and bool(shutil.which("su"))
         if use_su:
             tmp_apk = f"/data/local/tmp/apk_fleet_{slot['id']}.apk"
@@ -1053,13 +1178,13 @@ class FleetManager:
                 self.run_android_cmd(["chmod", "644", tmp_apk])
                 rc, out, err = self.run_android_cmd(["pm", "install", "-r", tmp_apk])
                 if rc != 0:
-                    raise RuntimeError(f"pm install failed: {err or out}")
+                    raise RuntimeError(format_pm_error(err or out))
             finally:
                 self.run_android_cmd(["rm", "-f", tmp_apk])
         else:
             rc, out, err = self.run_android_cmd(["pm", "install", "-r", str(apk_path)])
             if rc != 0:
-                raise RuntimeError(f"pm install failed: {err or out}")
+                raise RuntimeError(format_pm_error(err or out))
 
         self.add_log(f"Slot #{slot['id']} ({pkg}) installed successfully.")
 

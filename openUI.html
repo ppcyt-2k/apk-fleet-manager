@@ -325,7 +325,7 @@
 
         .actions-flow {
             display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
+            grid-template-columns: 1.55fr 1fr;
             gap: 12px;
         }
         .action-box {
@@ -340,7 +340,36 @@
             margin-bottom: 4px;
         }
         .action-box-info p { font-size: 12px; color: var(--text-muted); }
-        .action-controls-row { display: flex; align-items: center; gap: 8px; }
+        .action-controls-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .setup-steps-grid {
+            display: flex; flex-direction: column; gap: 11px;
+        }
+        .setup-step {
+            display: flex; flex-direction: column; gap: 6px;
+        }
+        .setup-field-label {
+            font-size: 11px; font-weight: 700; color: var(--accent-cyan);
+            letter-spacing: 0.2px; text-transform: uppercase;
+        }
+        .qty-presets {
+            display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        }
+        .qty-chip {
+            border: 1px solid var(--border-card);
+            background: var(--bg-surface);
+            color: var(--text-heading);
+            font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+            padding: 6px 11px; border-radius: var(--radius-sm);
+            cursor: pointer; transition: 0.15s ease;
+        }
+        .qty-chip:hover:not(:disabled) { border-color: var(--accent-cyan); color: var(--accent-cyan); }
+        .qty-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-secondary {
+            background: var(--bg-surface);
+            color: var(--text-heading);
+            border: 1px solid var(--border-card);
+        }
+        .btn-secondary:hover:not(:disabled) { border-color: var(--accent-primary); color: var(--text-title); }
 
         .btn-ui {
             display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -687,10 +716,53 @@
             <div class="actions-flow">
                 <div class="action-box">
                     <div class="action-box-info">
-                        <h3>Cập Nhật Toàn Bộ</h3>
-                        <p>Tự động cài đè và cập nhật toàn bộ các package đã cài theo nhánh hiện tại.</p>
+                        <h3>Cài Đặt Nhanh</h3>
+                        <p>Chọn Client, chọn số Tab cần làm rồi bấm Tải về &amp; Cài đặt đa luồng.</p>
                     </div>
-                    <div class="action-controls-row">
+                    <div class="setup-steps-grid">
+                        <div class="setup-step">
+                            <span class="setup-field-label">1. Chọn Client</span>
+                            <div class="select-group">
+                                <select id="branchList" class="select-field"></select>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polyline points="6 9 12 15 18 9"></polyline>
+                                </svg>
+                            </div>
+                        </div>
+
+                        <div class="setup-step">
+                            <span class="setup-field-label">2. Chọn số Tab cần làm</span>
+                            <div class="action-controls-row">
+                                <div class="stepper-group">
+                                    <button type="button" class="stepper-btn" onclick="stepQty(-1)">-</button>
+                                    <input type="number" id="installQty" value="1" min="1" max="100" class="stepper-input">
+                                    <button type="button" class="stepper-btn" onclick="stepQty(1)">+</button>
+                                </div>
+                                <div class="qty-presets">
+                                    <button type="button" class="qty-chip" onclick="setQty(2)">2</button>
+                                    <button type="button" class="qty-chip" onclick="setQty(4)">4</button>
+                                    <button type="button" class="qty-chip" onclick="setQty(6)">6</button>
+                                    <button type="button" class="qty-chip" onclick="setQty(10)">10</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="setup-step">
+                            <span class="setup-field-label">3. Tải về &rarr; Cài đặt</span>
+                            <div class="action-controls-row">
+                                <button class="btn-ui btn-primary" style="flex:1;" onclick="downloadAndInstall()" id="btnSwitch">TẢI VỀ &amp; CÀI ĐẶT</button>
+                                <button class="btn-ui btn-secondary" onclick="switchBranchOnly()" id="btnSwitchOnly">CHỈ TẢI MỤC LỤC</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="action-box">
+                    <div class="action-box-info">
+                        <h3>Quản Lý Tab Đã Cài</h3>
+                        <p>Cập nhật đè các tab đang có trên máy hoặc cài thêm số tab ở bên.</p>
+                    </div>
+                    <div class="setup-steps-grid">
                         <button class="btn-ui btn-emerald" onclick="updateAll()" id="btnUpdateAll">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <polyline points="23 4 23 10 17 10"></polyline>
@@ -699,41 +771,7 @@
                             </svg>
                             CẬP NHẬT TẤT CẢ
                         </button>
-                    </div>
-                </div>
-
-                <div class="action-box">
-                    <div class="action-box-info">
-                        <h3>Cài Thêm Slot</h3>
-                        <p>Cài đặt tuần tự các slot còn trống từ gói release đã tải về máy.</p>
-                    </div>
-                    <div class="action-controls-row">
-                        <div class="stepper-group">
-                            <button type="button" class="stepper-btn" onclick="stepQty(-1)">-</button>
-                            <input type="number" id="installQty" value="1" min="1" max="100" class="stepper-input">
-                            <button type="button" class="stepper-btn" onclick="stepQty(1)">+</button>
-                        </div>
-                        <button class="btn-ui btn-cyan" onclick="installMore()" id="btnInstallMore">CÀI THÊM</button>
-                    </div>
-                </div>
-
-                <div class="action-box">
-                    <div class="action-box-info">
-                        <h3>Chọn Nhánh Release</h3>
-                        <p>Chuyển nhánh tức thì (~1s), tải lẻ đa luồng đúng số Slot cần cài.</p>
-                    </div>
-                    <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-body);cursor:pointer;">
-                        <input type="checkbox" id="autoInstallAfterSwitch" checked style="width:15px;height:15px;accent-color:var(--accent-primary);">
-                        <span>Tải xong tự động cài (theo số lượng Slot ở trên)</span>
-                    </label>
-                    <div class="action-controls-row">
-                        <div class="select-group">
-                            <select id="branchList" class="select-field"></select>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="6 9 12 15 18 9"></polyline>
-                            </svg>
-                        </div>
-                        <button class="btn-ui btn-primary" onclick="switchBranch()" id="btnSwitch">TẢI &amp; CHUYỂN</button>
+                        <button class="btn-ui btn-cyan" style="width:100%;" onclick="installMore()" id="btnInstallMore">CÀI THÊM TAB</button>
                     </div>
                 </div>
             </div>
@@ -819,6 +857,11 @@
         function stepQty(delta) {
             const input = document.getElementById('installQty');
             input.value = Math.max(1, Math.min(100, (parseInt(input.value, 10) || 1) + delta));
+        }
+
+        function setQty(n) {
+            const input = document.getElementById('installQty');
+            input.value = Math.max(1, Math.min(100, parseInt(n, 10) || 1));
         }
 
         function showToast(text, type = 'success') {
@@ -915,7 +958,7 @@
                 pWrap.style.display = 'none';
                 pBar.style.width = '0%';
             }
-            document.querySelectorAll('.btn-ui, .btn-install-single, .btn-card, .btn-sync').forEach(b => {
+            document.querySelectorAll('.btn-ui, .btn-install-single, .btn-card, .btn-sync, .qty-chip').forEach(b => {
                 b.disabled = isWorking;
             });
         }
@@ -1090,17 +1133,24 @@
             const qty = parseInt(document.getElementById('installQty').value, 10) || 1;
             triggerAction('install_more', qty);
         }
-        function switchBranch() {
+        function downloadAndInstall() {
             const branch = document.getElementById('branchList').value;
             if (!branch) {
-                showToast('Chưa có nhánh nào để tải.', 'error');
+                showToast('Chưa chọn Client nào để tải.', 'error');
                 return;
             }
-            const autoEl = document.getElementById('autoInstallAfterSwitch');
-            const qty = parseInt(document.getElementById('installQty').value, 10) || 1;
-            const extra = (autoEl && autoEl.checked) ? { auto_install_qty: qty } : {};
-            triggerAction('switch', branch, extra);
+            const qty = Math.max(1, Math.min(100, parseInt(document.getElementById('installQty').value, 10) || 1));
+            triggerAction('switch', branch, { auto_install_qty: qty });
         }
+        function switchBranchOnly() {
+            const branch = document.getElementById('branchList').value;
+            if (!branch) {
+                showToast('Chưa chọn Client nào để tải.', 'error');
+                return;
+            }
+            triggerAction('switch', branch, { auto_install_qty: 0 });
+        }
+        function switchBranch() { downloadAndInstall(); }
 
         async function triggerAction(type, val, extra = {}) {
             if (isWorking) return;
