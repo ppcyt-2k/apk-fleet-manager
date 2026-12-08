@@ -315,6 +315,9 @@ public class SetupEngine {
         String installedVersionName;
         long installedVersionCode;
         boolean needsUpdate;
+        boolean downloaded;
+        long expectedSize;
+        String expectedSha256;
     }
 
     private List<ApkSlotInfo> buildSlotList() {
@@ -329,6 +332,9 @@ public class SetupEngine {
         }
 
         LinkedHashMap<Integer, String> orderedFiles = new LinkedHashMap<>();
+        Map<Integer, Long> expectedSizes = new HashMap<>();
+        Map<Integer, String> expectedShas = new HashMap<>();
+
         File manifestFile = new File(branchDir, "manifest.json");
         if (manifestFile.isFile()) {
             try {
@@ -339,8 +345,12 @@ public class SetupEngine {
                         JSONObject s = arr.getJSONObject(i);
                         int sid = s.getInt("id");
                         String fname = s.getString("file");
-                        if (new File(branchDir, fname).isFile()) {
-                            orderedFiles.put(sid, fname);
+                        orderedFiles.put(sid, fname);
+                        if (s.has("size")) {
+                            expectedSizes.put(sid, s.optLong("size", 0L));
+                        }
+                        if (s.has("sha256")) {
+                            expectedShas.put(sid, s.optString("sha256", ""));
                         }
                     }
                 }
@@ -369,6 +379,8 @@ public class SetupEngine {
             }
         }
 
+        JSONObject pkgCache = loadPkgCache(branchDir);
+        boolean pkgCacheDirty = false;
         Set<String> pmRootPkgs = null;
         PackageManager pm = context.getPackageManager();
 
@@ -376,25 +388,58 @@ public class SetupEngine {
             ApkSlotInfo info = new ApkSlotInfo();
             info.id = entry.getKey();
             info.fileName = entry.getValue();
+            info.expectedSize = expectedSizes.containsKey(info.id) ? expectedSizes.get(info.id) : 0L;
+            info.expectedSha256 = expectedShas.containsKey(info.id) ? expectedShas.get(info.id) : "";
+
             File apkFile = new File(branchDir, info.fileName);
+            info.downloaded = apkFile.isFile() && (info.expectedSize <= 0 || apkFile.length() == info.expectedSize);
 
-            PackageInfo archiveInfo = null;
-            try {
-                archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-            } catch (Exception ignored) {
-            }
+            if (info.downloaded) {
+                PackageInfo archiveInfo = null;
+                try {
+                    archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+                } catch (Exception ignored) {
+                }
 
-            if (archiveInfo != null && archiveInfo.packageName != null) {
-                info.pkg = archiveInfo.packageName;
-                info.apkVersionName = archiveInfo.versionName != null ? archiveInfo.versionName : "";
-                info.apkVersionCode = getVersionCodeCompat(archiveInfo);
+                if (archiveInfo != null && archiveInfo.packageName != null) {
+                    info.pkg = archiveInfo.packageName;
+                    info.apkVersionName = archiveInfo.versionName != null ? archiveInfo.versionName : "";
+                    info.apkVersionCode = getVersionCodeCompat(archiveInfo);
+
+                    JSONObject cached = pkgCache.optJSONObject(info.fileName);
+                    if (cached == null || !info.pkg.equals(cached.optString("pkg", ""))
+                            || info.apkVersionCode != cached.optLong("versionCode", -1L)) {
+                        try {
+                            JSONObject meta = new JSONObject();
+                            meta.put("pkg", info.pkg);
+                            meta.put("versionName", info.apkVersionName);
+                            meta.put("versionCode", info.apkVersionCode);
+                            pkgCache.put(info.fileName, meta);
+                            pkgCacheDirty = true;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                } else {
+                    info.pkg = "slot." + info.id + ".unknown";
+                    info.apkVersionName = "";
+                    info.apkVersionCode = 0;
+                }
             } else {
-                info.pkg = "slot." + info.id + ".unknown";
-                info.apkVersionName = "";
-                info.apkVersionCode = 0;
+                JSONObject cached = pkgCache.optJSONObject(info.fileName);
+                if (cached != null && !cached.optString("pkg", "").isEmpty()) {
+                    info.pkg = cached.optString("pkg");
+                    info.apkVersionName = cached.optString("versionName", "");
+                    info.apkVersionCode = cached.optLong("versionCode", 0L);
+                } else {
+                    info.pkg = "chua-tai." + info.fileName;
+                    info.apkVersionName = "";
+                    info.apkVersionCode = 0;
+                }
             }
 
-            if (PKG_RE.matcher(info.pkg).matches() && !info.pkg.endsWith(".unknown")) {
+            if (PKG_RE.matcher(info.pkg).matches()
+                    && !info.pkg.endsWith(".unknown")
+                    && !info.pkg.startsWith("chua-tai.")) {
                 try {
                     PackageInfo inst = pm.getPackageInfo(info.pkg, 0);
                     info.installed = true;
@@ -421,7 +466,45 @@ public class SetupEngine {
 
             slots.add(info);
         }
+
+        if (pkgCacheDirty) {
+            savePkgCache(branchDir, pkgCache);
+        }
         return slots;
+    }
+
+    private JSONObject loadPkgCache(File branchDir) {
+        File f = new File(branchDir, "pkg_cache.json");
+        if (f.isFile()) {
+            try {
+                return new JSONObject(readTextFile(f));
+            } catch (Exception ignored) {
+            }
+        }
+        return new JSONObject();
+    }
+
+    private void savePkgCache(File branchDir, JSONObject pkgCache) {
+        try {
+            writeTextFile(new File(branchDir, "pkg_cache.json"), pkgCache.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void inspectAndCacheApkPackage(File branchDir, File apkFile) {
+        try {
+            PackageInfo archiveInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            if (archiveInfo != null && archiveInfo.packageName != null) {
+                JSONObject pkgCache = loadPkgCache(branchDir);
+                JSONObject meta = new JSONObject();
+                meta.put("pkg", archiveInfo.packageName);
+                meta.put("versionName", archiveInfo.versionName != null ? archiveInfo.versionName : "");
+                meta.put("versionCode", getVersionCodeCompat(archiveInfo));
+                pkgCache.put(apkFile.getName(), meta);
+                savePkgCache(branchDir, pkgCache);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -460,6 +543,7 @@ public class SetupEngine {
             obj.put("apk_version", s.apkVersionName);
             obj.put("installed_version", s.installedVersionName != null ? s.installedVersionName : "");
             obj.put("needs_update", s.needsUpdate);
+            obj.put("downloaded", s.downloaded);
             arr.put(obj);
         }
         return arr.toString();
@@ -536,6 +620,83 @@ public class SetupEngine {
         File zipFile = new File(cacheRoot, zipName);
         File extractDir = new File(cacheRoot, branch);
 
+        cleanOtherBranchApks(branch);
+
+        addLog("Đang đọc mục lục gói " + branch + " (HTTP Range)...");
+        setProgress(true, 20, "ĐANG ĐỌC MỤC LỤC " + branch);
+        try {
+            RemoteZipDownloader.RemoteZipIndex index = RemoteZipDownloader.fetchIndex(zipUrl, 15000);
+            if (!extractDir.exists() && !extractDir.mkdirs()) {
+                throw new IOException("Không thể tạo thư mục cache: " + extractDir.getAbsolutePath());
+            }
+
+            JSONObject idxJson = new JSONObject();
+            idxJson.put("zip_url", zipUrl);
+            idxJson.put("total_size", index.totalSize);
+            JSONObject entriesObj = new JSONObject();
+            List<String> apkNames = new ArrayList<>();
+            for (Map.Entry<String, RemoteZipDownloader.RemoteZipEntry> en : index.entries.entrySet()) {
+                RemoteZipDownloader.RemoteZipEntry ze = en.getValue();
+                JSONObject eo = new JSONObject();
+                eo.put("offset", ze.localHeaderOffset);
+                eo.put("comp_size", ze.compSize);
+                eo.put("uncomp_size", ze.uncompSize);
+                eo.put("method", ze.method);
+                entriesObj.put(ze.name, eo);
+                if (ze.name.toLowerCase(Locale.US).endsWith(".apk") && !ze.name.contains("/")) {
+                    apkNames.add(ze.name);
+                }
+            }
+            idxJson.put("entries", entriesObj);
+            writeTextFile(new File(extractDir, "remote_index.json"), idxJson.toString());
+
+            String manifestText = index.manifestJson;
+            boolean validManifest = false;
+            if (manifestText != null && !manifestText.trim().isEmpty()) {
+                try {
+                    JSONObject parsed = new JSONObject(manifestText);
+                    if (parsed.optJSONArray("slots") != null) {
+                        validManifest = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            if (!validManifest) {
+                Collections.sort(apkNames, new Comparator<String>() {
+                    @Override
+                    public int compare(String a, String b) {
+                        return naturalCompare(a, b);
+                    }
+                });
+                JSONObject synth = new JSONObject();
+                synth.put("branch", branch);
+                synth.put("label", branch);
+                JSONArray slotsArr = new JSONArray();
+                for (int i = 0; i < apkNames.size(); i++) {
+                    String fname = apkNames.get(i);
+                    RemoteZipDownloader.RemoteZipEntry ze = index.entries.get(fname);
+                    JSONObject so = new JSONObject();
+                    so.put("id", i + 1);
+                    so.put("file", fname);
+                    so.put("size", ze != null ? ze.uncompSize : 0L);
+                    so.put("sha256", "");
+                    slotsArr.put(so);
+                }
+                synth.put("slots", slotsArr);
+                manifestText = synth.toString(2);
+            }
+
+            writeTextFile(new File(extractDir, "manifest.json"), manifestText);
+            pruneStaleCachedApks(extractDir, manifestText);
+
+            prefs.edit().putString(KEY_ACTIVE_BRANCH, branch).apply();
+            addLog("Đã chuyển sang nhánh '" + branch + "' (chỉ tải lẻ APK khi cài, ~1 giây).");
+            return;
+        } catch (RemoteZipDownloader.RangeUnsupportedException rue) {
+            addLog("Server không hỗ trợ Range, chuyển sang tải trọn gói .zip...");
+        }
+
         addLog("Đang tải gói " + branch + "...");
         setProgress(true, 10, "ĐANG TẢI " + branch);
         downloadWithProgress(zipUrl, zipFile, branch);
@@ -565,6 +726,67 @@ public class SetupEngine {
 
         prefs.edit().putString(KEY_ACTIVE_BRANCH, branch).apply();
         addLog("Đã chuyển sang nhánh '" + branch + "' (" + count + " file).");
+    }
+
+    private void cleanOtherBranchApks(String activeBranch) {
+        File[] children = cacheRoot.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child.isDirectory() && !child.getName().equals(activeBranch)) {
+                File[] files = child.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        String n = f.getName().toLowerCase(Locale.US);
+                        if (n.endsWith(".apk") || n.endsWith(".part")) {
+                            f.delete();
+                        }
+                    }
+                }
+            } else if (child.isFile() && child.getName().toLowerCase(Locale.US).endsWith(".zip")) {
+                child.delete();
+            }
+        }
+    }
+
+    private void pruneStaleCachedApks(File branchDir, String manifestText) {
+        try {
+            JSONObject manifest = new JSONObject(manifestText);
+            JSONArray arr = manifest.optJSONArray("slots");
+            if (arr == null) return;
+            Map<String, Long> sizeMap = new HashMap<>();
+            Map<String, String> shaMap = new HashMap<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject s = arr.getJSONObject(i);
+                String fname = s.optString("file", "");
+                if (!fname.isEmpty()) {
+                    sizeMap.put(fname, s.optLong("size", 0L));
+                    shaMap.put(fname, s.optString("sha256", ""));
+                }
+            }
+            File[] files = branchDir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".apk")) {
+                    String fn = f.getName();
+                    if (!sizeMap.containsKey(fn)) {
+                        f.delete();
+                        continue;
+                    }
+                    long expSize = sizeMap.get(fn);
+                    if (expSize > 0 && f.length() != expSize) {
+                        f.delete();
+                        continue;
+                    }
+                    String expSha = shaMap.get(fn);
+                    if (expSha != null && !expSha.isEmpty()) {
+                        if (!expSha.equalsIgnoreCase(computeSha256(f))) {
+                            f.delete();
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void actionInstallOne(int slotId) throws Exception {
@@ -684,9 +906,60 @@ public class SetupEngine {
         throw new IllegalArgumentException("Không tìm thấy Slot #" + slotId);
     }
 
+    private void ensureSlotApkDownloaded(String branch, ApkSlotInfo slot, File apkFile) throws Exception {
+        if (apkFile.isFile() && (slot.expectedSize <= 0 || apkFile.length() == slot.expectedSize)) {
+            return;
+        }
+        File branchDir = apkFile.getParentFile();
+        File remoteIndexFile = new File(branchDir, "remote_index.json");
+        if (!remoteIndexFile.isFile()) {
+            throw new IOException("Thiếu file APK và không có mục lục từ xa: " + slot.fileName);
+        }
+
+        JSONObject idxJson = new JSONObject(readTextFile(remoteIndexFile));
+        String zipUrl = idxJson.optString("zip_url", "");
+        if (zipUrl.isEmpty()) {
+            zipUrl = "https://github.com/" + getRepo() + "/releases/download/" + getTag() + "/" + branch + ".zip";
+        }
+        JSONObject entriesObj = idxJson.optJSONObject("entries");
+        JSONObject entryJson = entriesObj != null ? entriesObj.optJSONObject(slot.fileName) : null;
+        if (entryJson == null) {
+            throw new IOException("Không tìm thấy " + slot.fileName + " trong mục lục gói " + branch + ".zip");
+        }
+
+        RemoteZipDownloader.RemoteZipEntry entry = new RemoteZipDownloader.RemoteZipEntry();
+        entry.name = slot.fileName;
+        entry.localHeaderOffset = entryJson.getLong("offset");
+        entry.compSize = entryJson.getLong("comp_size");
+        entry.uncompSize = entryJson.getLong("uncomp_size");
+        entry.method = entryJson.getInt("method");
+
+        String shaToVerify = getVerifySha() ? slot.expectedSha256 : null;
+        addLog("Đang tải lẻ " + slot.fileName + " (6 luồng)...");
+        final int slotId = slot.id;
+        RemoteZipDownloader.downloadEntry(zipUrl, entry, apkFile, shaToVerify, 6, new RemoteZipDownloader.ProgressListener() {
+            @Override
+            public void onProgress(long downloadedBytes, long totalBytes, double speedMBps) {
+                int pct = totalBytes > 0 ? (10 + (int) (((double) downloadedBytes / totalBytes) * 65)) : 40;
+                long mbDone = downloadedBytes / (1024L * 1024L);
+                long mbTotal = Math.max(1L, totalBytes / (1024L * 1024L));
+                String speedStr = String.format(Locale.US, "%.1f", speedMBps);
+                setProgress(true, pct, "ĐANG TẢI SLOT #" + slotId + " (" + mbDone + "/" + mbTotal + " MB • " + speedStr + " MB/s)");
+            }
+        });
+
+        inspectAndCacheApkPackage(branchDir, apkFile);
+        ApkSlotInfo refreshed = findSlot(slot.id);
+        slot.pkg = refreshed.pkg;
+        slot.apkVersionName = refreshed.apkVersionName;
+        slot.apkVersionCode = refreshed.apkVersionCode;
+    }
+
     private void installSlot(ApkSlotInfo slot) throws Exception {
-        File branchDir = new File(cacheRoot, getActiveBranch());
+        String branch = getActiveBranch();
+        File branchDir = new File(cacheRoot, branch);
         File apkFile = new File(branchDir, slot.fileName);
+        ensureSlotApkDownloaded(branch, slot, apkFile);
         if (!apkFile.isFile()) {
             throw new IOException("Thiếu file APK: " + apkFile.getAbsolutePath());
         }
