@@ -40,7 +40,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -71,6 +81,7 @@ public class SetupEngine {
     private final File cacheRoot;
     private final File branchesCacheFile;
     private final Object lock = new Object();
+    private final Object pkgCacheLock = new Object();
 
     private volatile boolean hasRoot = false;
     private volatile String suBinary = "su";
@@ -474,20 +485,24 @@ public class SetupEngine {
     }
 
     private JSONObject loadPkgCache(File branchDir) {
-        File f = new File(branchDir, "pkg_cache.json");
-        if (f.isFile()) {
-            try {
-                return new JSONObject(readTextFile(f));
-            } catch (Exception ignored) {
+        synchronized (pkgCacheLock) {
+            File f = new File(branchDir, "pkg_cache.json");
+            if (f.isFile()) {
+                try {
+                    return new JSONObject(readTextFile(f));
+                } catch (Exception ignored) {
+                }
             }
+            return new JSONObject();
         }
-        return new JSONObject();
     }
 
     private void savePkgCache(File branchDir, JSONObject pkgCache) {
-        try {
-            writeTextFile(new File(branchDir, "pkg_cache.json"), pkgCache.toString());
-        } catch (Exception ignored) {
+        synchronized (pkgCacheLock) {
+            try {
+                writeTextFile(new File(branchDir, "pkg_cache.json"), pkgCache.toString());
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -495,13 +510,15 @@ public class SetupEngine {
         try {
             PackageInfo archiveInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
             if (archiveInfo != null && archiveInfo.packageName != null) {
-                JSONObject pkgCache = loadPkgCache(branchDir);
-                JSONObject meta = new JSONObject();
-                meta.put("pkg", archiveInfo.packageName);
-                meta.put("versionName", archiveInfo.versionName != null ? archiveInfo.versionName : "");
-                meta.put("versionCode", getVersionCodeCompat(archiveInfo));
-                pkgCache.put(apkFile.getName(), meta);
-                savePkgCache(branchDir, pkgCache);
+                synchronized (pkgCacheLock) {
+                    JSONObject pkgCache = loadPkgCache(branchDir);
+                    JSONObject meta = new JSONObject();
+                    meta.put("pkg", archiveInfo.packageName);
+                    meta.put("versionName", archiveInfo.versionName != null ? archiveInfo.versionName : "");
+                    meta.put("versionCode", getVersionCodeCompat(archiveInfo));
+                    pkgCache.put(apkFile.getName(), meta);
+                    savePkgCache(branchDir, pkgCache);
+                }
             }
         } catch (Exception ignored) {
         }
@@ -550,10 +567,19 @@ public class SetupEngine {
     }
 
     public boolean startAction(final String type, final String value) {
-        return startAction(type, value, 0);
+        return startAction(type, value, 0, 0, 0);
     }
 
     public boolean startAction(final String type, final String value, final int autoInstallQty) {
+        return startAction(type, value, autoInstallQty, 0, 0);
+    }
+
+    public boolean startAction(
+            final String type,
+            final String value,
+            final int autoInstallQty,
+            final int fromSlot,
+            final int toSlot) {
         synchronized (lock) {
             if (working) {
                 return false;
@@ -569,7 +595,9 @@ public class SetupEngine {
                 try {
                     if ("switch".equals(type)) {
                         actionSwitch(value);
-                        if (autoInstallQty > 0) {
+                        if (fromSlot > 0 && toSlot > 0) {
+                            actionInstallRange(fromSlot, toSlot, value);
+                        } else if (autoInstallQty > 0) {
                             int installedCount = 0;
                             for (ApkSlotInfo s : buildSlotList()) {
                                 if (s.installed) installedCount++;
@@ -585,6 +613,8 @@ public class SetupEngine {
                         }
                     } else if ("install_one".equals(type)) {
                         actionInstallOne(Integer.parseInt(value));
+                    } else if ("install_range".equals(type)) {
+                        actionInstallRange(fromSlot, toSlot, value);
                     } else if ("install_more".equals(type)) {
                         actionInstallMore(Integer.parseInt(value));
                     } else if ("update_all".equals(type)) {
@@ -813,12 +843,7 @@ public class SetupEngine {
             addLog("Không còn slot nào chưa cài.");
             return;
         }
-        for (int i = 0; i < targets.size(); i++) {
-            ApkSlotInfo s = targets.get(i);
-            int pct = 10 + (int) (((double) i / targets.size()) * 85);
-            setProgress(true, pct, "ĐANG CÀI " + (i + 1) + "/" + targets.size() + " (SLOT #" + s.id + ")");
-            installSlot(s);
-        }
+        deploySlotsParallel(targets, "ĐANG CÀI ĐẶT");
         addLog("Đã cài đặt xong " + targets.size() + " slot.");
     }
 
@@ -833,12 +858,7 @@ public class SetupEngine {
             addLog("Chưa có ứng dụng nào trong nhánh đang cài trên máy để cập nhật.");
             return;
         }
-        for (int i = 0; i < targets.size(); i++) {
-            ApkSlotInfo s = targets.get(i);
-            int pct = 10 + (int) (((double) i / targets.size()) * 85);
-            setProgress(true, pct, "ĐANG CẬP NHẬT " + (i + 1) + "/" + targets.size() + " (" + s.pkg + ")");
-            installSlot(s);
-        }
+        deploySlotsParallel(targets, "ĐANG CẬP NHẬT");
         addLog("Đã cập nhật xong " + targets.size() + " package.");
     }
 
@@ -910,7 +930,12 @@ public class SetupEngine {
         throw new IllegalArgumentException("Không tìm thấy Slot #" + slotId);
     }
 
-    private void ensureSlotApkDownloaded(String branch, ApkSlotInfo slot, File apkFile) throws Exception {
+    private void ensureSlotApkDownloaded(
+            String branch,
+            final ApkSlotInfo slot,
+            File apkFile,
+            int threads,
+            RemoteZipDownloader.ProgressListener customListener) throws Exception {
         if (apkFile.isFile() && (slot.expectedSize <= 0 || apkFile.length() == slot.expectedSize)) {
             boolean shaOk = true;
             if (getVerifySha() && slot.expectedSha256 != null && !slot.expectedSha256.isEmpty()) {
@@ -948,31 +973,36 @@ public class SetupEngine {
         entry.crc32 = entryJson.optLong("crc32", -1L);
 
         String shaToVerify = getVerifySha() ? slot.expectedSha256 : null;
-        addLog("Đang tải lẻ " + slot.fileName + " (6 luồng)...");
+        addLog("Đang tải lẻ " + slot.fileName + " (" + threads + " luồng)...");
         final int slotId = slot.id;
-        RemoteZipDownloader.downloadEntry(zipUrl, entry, apkFile, shaToVerify, 6, new RemoteZipDownloader.ProgressListener() {
-            @Override
-            public void onProgress(long downloadedBytes, long totalBytes, double speedMBps) {
-                int pct = totalBytes > 0 ? (10 + (int) (((double) downloadedBytes / totalBytes) * 65)) : 40;
-                long mbDone = downloadedBytes / (1024L * 1024L);
-                long mbTotal = Math.max(1L, totalBytes / (1024L * 1024L));
-                String speedStr = String.format(Locale.US, "%.1f", speedMBps);
-                setProgress(true, pct, "ĐANG TẢI SLOT #" + slotId + " (" + mbDone + "/" + mbTotal + " MB • " + speedStr + " MB/s)");
-            }
-        });
+        RemoteZipDownloader.ProgressListener listener = customListener != null
+                ? customListener
+                : new RemoteZipDownloader.ProgressListener() {
+                    @Override
+                    public void onProgress(long downloadedBytes, long totalBytes, double speedMBps) {
+                        int pct = totalBytes > 0 ? (10 + (int) (((double) downloadedBytes / totalBytes) * 65)) : 40;
+                        long mbDone = downloadedBytes / (1024L * 1024L);
+                        long mbTotal = Math.max(1L, totalBytes / (1024L * 1024L));
+                        String speedStr = String.format(Locale.US, "%.1f", speedMBps);
+                        setProgress(true, pct, "ĐANG TẢI SLOT #" + slotId + " (" + mbDone + "/" + mbTotal + " MB • " + speedStr + " MB/s)");
+                    }
+                };
+
+        RemoteZipDownloader.downloadEntry(zipUrl, entry, apkFile, shaToVerify, threads, listener);
 
         inspectAndCacheApkPackage(branchDir, apkFile);
-        ApkSlotInfo refreshed = findSlot(slot.id);
-        slot.pkg = refreshed.pkg;
-        slot.apkVersionName = refreshed.apkVersionName;
-        slot.apkVersionCode = refreshed.apkVersionCode;
+        try {
+            PackageInfo archiveInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            if (archiveInfo != null && archiveInfo.packageName != null) {
+                slot.pkg = archiveInfo.packageName;
+                slot.apkVersionName = archiveInfo.versionName != null ? archiveInfo.versionName : "";
+                slot.apkVersionCode = getVersionCodeCompat(archiveInfo);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
-    private void installSlot(ApkSlotInfo slot) throws Exception {
-        String branch = getActiveBranch();
-        File branchDir = new File(cacheRoot, branch);
-        File apkFile = new File(branchDir, slot.fileName);
-        ensureSlotApkDownloaded(branch, slot, apkFile);
+    private void installApkFile(ApkSlotInfo slot, File apkFile) throws Exception {
         if (!apkFile.isFile()) {
             throw new IOException("Thiếu file APK: " + apkFile.getAbsolutePath());
         }
@@ -1007,6 +1037,205 @@ public class SetupEngine {
             installViaPackageInstaller(apkFile);
             addLog("Đã gửi yêu cầu cài đặt cho " + slot.fileName + " (xác nhận trên màn hình nếu được hỏi).");
         }
+    }
+
+    private void installSlot(ApkSlotInfo slot) throws Exception {
+        String branch = getActiveBranch();
+        File branchDir = new File(cacheRoot, branch);
+        File apkFile = new File(branchDir, slot.fileName);
+        ensureSlotApkDownloaded(branch, slot, apkFile, 8, null);
+        installApkFile(slot, apkFile);
+    }
+
+    private static class PendingInstallItem {
+        final ApkSlotInfo slot;
+        final File apkFile;
+
+        PendingInstallItem(ApkSlotInfo slot, File apkFile) {
+            this.slot = slot;
+            this.apkFile = apkFile;
+        }
+    }
+
+    private void deploySlotsParallel(final List<ApkSlotInfo> targets, final String labelPrefix) throws Exception {
+        if (targets.size() == 1) {
+            installSlot(targets.get(0));
+            return;
+        }
+
+        final String branch = getActiveBranch();
+        final File branchDir = new File(cacheRoot, branch);
+        final int totalCount = targets.size();
+        final int maxParallelFiles = Math.min(5, totalCount);
+        final int perFileThreads = maxParallelFiles >= 4 ? 3 : 4;
+
+        long totalBytesCalc = 0L;
+        for (ApkSlotInfo s : targets) {
+            if (!s.downloaded && s.expectedSize > 0L) {
+                totalBytesCalc += s.expectedSize;
+            }
+        }
+        final long totalBytes = totalBytesCalc;
+        final AtomicLong downloadedBytes = new AtomicLong(0L);
+        final AtomicInteger filesDownloaded = new AtomicInteger(0);
+        final AtomicInteger filesInstalled = new AtomicInteger(0);
+        final AtomicInteger activeDl = new AtomicInteger(0);
+        final AtomicLong lastEmitMs = new AtomicLong(System.currentTimeMillis());
+        final long startMs = System.currentTimeMillis();
+        final List<String> slotErrors = Collections.synchronizedList(new ArrayList<String>());
+        final BlockingQueue<Object> installQ = new LinkedBlockingQueue<>();
+        final Object poison = new Object();
+
+        final Runnable emitStatus = new Runnable() {
+            @Override
+            public void run() {
+                long elapsedMs = Math.max(50L, System.currentTimeMillis() - startMs);
+                long dlBytes = downloadedBytes.get();
+                double speed = (dlBytes / (1024.0 * 1024.0)) / (elapsedMs / 1000.0);
+                int dlCnt = filesDownloaded.get();
+                int instCnt = filesInstalled.get();
+                int actCnt = Math.max(1, activeDl.get());
+                long mbD = dlBytes / (1024L * 1024L);
+                long mbT = totalBytes > 0 ? Math.max(1L, totalBytes / (1024L * 1024L)) : 0L;
+
+                int pct;
+                String msg;
+                if (dlCnt < totalCount) {
+                    double dlFrac = totalBytes > 0 ? Math.min(1.0, (double) dlBytes / totalBytes) : ((double) dlCnt / totalCount);
+                    pct = 8 + (int) (dlFrac * 72.0) + (int) (((double) instCnt / totalCount) * 15.0);
+                    String sizeTxt = mbT > 0 ? (mbD + "/" + mbT + " MB") : (mbD + " MB");
+                    msg = String.format(Locale.US, "TẢI SONG SONG %d FILE (%s • %.1f MB/s) | CÀI %d/%d",
+                            actCnt, sizeTxt, speed, instCnt, totalCount);
+                } else {
+                    pct = 80 + (int) (((double) instCnt / totalCount) * 18.0);
+                    msg = labelPrefix + " " + instCnt + "/" + totalCount;
+                }
+                setProgress(true, Math.min(98, pct), msg);
+            }
+        };
+
+        addLog("Bắt đầu tải song song " + totalCount + " file (tối đa " + maxParallelFiles + " file cùng lúc)...");
+        emitStatus.run();
+
+        Thread installerThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (true) {
+                    Object item;
+                    try {
+                        item = installQ.take();
+                    } catch (InterruptedException ie) {
+                        return;
+                    }
+                    if (item == poison) {
+                        return;
+                    }
+                    PendingInstallItem pending = (PendingInstallItem) item;
+                    try {
+                        installApkFile(pending.slot, pending.apkFile);
+                        filesInstalled.incrementAndGet();
+                        emitStatus.run();
+                    } catch (Exception ex) {
+                        String errMsg = "Slot #" + pending.slot.id + ": " + (ex.getMessage() != null ? ex.getMessage() : ex.toString());
+                        slotErrors.add(errMsg);
+                        addLog("LỖI [" + errMsg + "]");
+                    }
+                }
+            }
+        });
+        installerThread.start();
+
+        ExecutorService pool = Executors.newFixedThreadPool(maxParallelFiles);
+        List<Future<Void>> futures = new ArrayList<>();
+        try {
+            for (final ApkSlotInfo slot : targets) {
+                futures.add(pool.submit(new Callable<Void>() {
+                    @Override
+                    public Void call() throws Exception {
+                        activeDl.incrementAndGet();
+                        emitStatus.run();
+                        try {
+                            File apkFile = new File(branchDir, slot.fileName);
+                            final long[] lastFileBytes = {0L};
+                            ensureSlotApkDownloaded(branch, slot, apkFile, perFileThreads, new RemoteZipDownloader.ProgressListener() {
+                                @Override
+                                public void onProgress(long fileBytes, long fileTotal, double fileSpeed) {
+                                    long delta = fileBytes - lastFileBytes[0];
+                                    if (delta > 0L) {
+                                        lastFileBytes[0] = fileBytes;
+                                        downloadedBytes.addAndGet(delta);
+                                    } else if (fileBytes < lastFileBytes[0]) {
+                                        lastFileBytes[0] = fileBytes;
+                                    }
+                                    long now = System.currentTimeMillis();
+                                    long prev = lastEmitMs.get();
+                                    if (now - prev >= 250L && lastEmitMs.compareAndSet(prev, now)) {
+                                        emitStatus.run();
+                                    }
+                                }
+                            });
+                            installQ.put(new PendingInstallItem(slot, apkFile));
+                        } catch (Exception ex) {
+                            String errMsg = "Slot #" + slot.id + ": " + (ex.getMessage() != null ? ex.getMessage() : ex.toString());
+                            slotErrors.add(errMsg);
+                            addLog("LỖI [" + errMsg + "]");
+                        } finally {
+                            filesDownloaded.incrementAndGet();
+                            activeDl.decrementAndGet();
+                            emitStatus.run();
+                        }
+                        return null;
+                    }
+                }));
+            }
+            for (Future<Void> f : futures) {
+                try {
+                    f.get();
+                } catch (ExecutionException ee) {
+                    Throwable cause = ee.getCause();
+                    slotErrors.add(cause != null && cause.getMessage() != null ? cause.getMessage() : String.valueOf(cause));
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+            installQ.put(poison);
+            installerThread.join();
+        }
+
+        if (!slotErrors.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < slotErrors.size(); i++) {
+                if (i > 0) sb.append(" | ");
+                sb.append(slotErrors.get(i));
+            }
+            throw new IOException("Hoàn tất một phần — lỗi: " + sb.toString());
+        }
+    }
+
+    private void actionInstallRange(int fromSlot, int toSlot, String rawValue) throws Exception {
+        if ((fromSlot <= 0 || toSlot <= 0) && rawValue != null) {
+            Matcher m = Pattern.compile("^\\s*(\\d+)\\s*[-:]\\s*(\\d+)\\s*$").matcher(rawValue);
+            if (m.find()) {
+                fromSlot = Integer.parseInt(m.group(1));
+                toSlot = Integer.parseInt(m.group(2));
+            }
+        }
+        if (fromSlot <= 0 || toSlot <= 0) {
+            throw new IllegalArgumentException("Phạm vi Tab không hợp lệ.");
+        }
+        int lo = Math.min(fromSlot, toSlot);
+        int hi = Math.max(fromSlot, toSlot);
+        List<ApkSlotInfo> targets = new ArrayList<>();
+        for (ApkSlotInfo s : buildSlotList()) {
+            if (s.id >= lo && s.id <= hi) {
+                targets.add(s);
+            }
+        }
+        if (targets.isEmpty()) {
+            throw new IllegalArgumentException("Không tìm thấy Slot nào trong phạm vi #" + lo + " → #" + hi + ".");
+        }
+        deploySlotsParallel(targets, "ĐANG CÀI ĐẶT");
+        addLog("Đã cài đặt xong phạm vi #" + lo + " → #" + hi + " (" + targets.size() + " slot).");
     }
 
     private void installViaPackageInstaller(File apkFile) throws Exception {

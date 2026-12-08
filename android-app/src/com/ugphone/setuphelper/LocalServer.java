@@ -133,9 +133,11 @@ public class LocalServer {
                         String type = json.optString("type", "").trim();
                         String value = json.has("value") && !json.isNull("value") ? String.valueOf(json.get("value")) : "";
                         int autoInstallQty = json.optInt("auto_install_qty", 0);
+                        int fromSlot = json.optInt("from_slot", 0);
+                        int toSlot = json.optInt("to_slot", 0);
                         if (type.isEmpty()) {
                             sendJson(out, 400, "{\"error\":\"Missing type\"}");
-                        } else if (!engine.startAction(type, value, autoInstallQty)) {
+                        } else if (!engine.startAction(type, value, autoInstallQty, fromSlot, toSlot)) {
                             sendJson(out, 409, "{\"error\":\"Hệ thống đang bận tác vụ khác.\"}");
                         } else {
                             sendJson(out, 202, "{\"ok\":true}");
