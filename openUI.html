@@ -354,6 +354,17 @@
         .qty-presets {
             display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
         }
+        .range-row {
+            display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        }
+        .range-arrow {
+            font-size: 14px; font-weight: 800; color: var(--accent-cyan);
+            padding: 0 2px;
+        }
+        .range-summary {
+            font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+            color: var(--text-muted); margin-left: auto;
+        }
         .qty-chip {
             border: 1px solid var(--border-card);
             background: var(--bg-surface);
@@ -731,18 +742,27 @@
                         </div>
 
                         <div class="setup-step">
-                            <span class="setup-field-label">2. Chọn số Tab cần làm</span>
-                            <div class="action-controls-row">
-                                <div class="stepper-group">
-                                    <button type="button" class="stepper-btn" onclick="stepQty(-1)">-</button>
-                                    <input type="number" id="installQty" value="1" min="1" max="100" class="stepper-input">
-                                    <button type="button" class="stepper-btn" onclick="stepQty(1)">+</button>
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <span class="setup-field-label">2. Chọn phạm vi Tab (Từ &rarr; Đến)</span>
+                                <span class="range-summary" id="rangeSummary">5 tab</span>
+                            </div>
+                            <div class="range-row">
+                                <div class="stepper-group" title="Từ Tab số">
+                                    <button type="button" class="stepper-btn" onclick="stepRange('slotFrom', -1)">-</button>
+                                    <input type="number" id="slotFrom" value="1" min="1" max="100" class="stepper-input" oninput="updateRangeSummary()">
+                                    <button type="button" class="stepper-btn" onclick="stepRange('slotFrom', 1)">+</button>
+                                </div>
+                                <span class="range-arrow">&rarr;</span>
+                                <div class="stepper-group" title="Đến Tab số">
+                                    <button type="button" class="stepper-btn" onclick="stepRange('slotTo', -1)">-</button>
+                                    <input type="number" id="slotTo" value="5" min="1" max="100" class="stepper-input" oninput="updateRangeSummary()">
+                                    <button type="button" class="stepper-btn" onclick="stepRange('slotTo', 1)">+</button>
                                 </div>
                                 <div class="qty-presets">
-                                    <button type="button" class="qty-chip" onclick="setQty(2)">2</button>
-                                    <button type="button" class="qty-chip" onclick="setQty(4)">4</button>
-                                    <button type="button" class="qty-chip" onclick="setQty(6)">6</button>
-                                    <button type="button" class="qty-chip" onclick="setQty(10)">10</button>
+                                    <button type="button" class="qty-chip" onclick="setRange(1, 5)">1-5</button>
+                                    <button type="button" class="qty-chip" onclick="setRange(1, 10)">1-10</button>
+                                    <button type="button" class="qty-chip" onclick="setRange(5, 5)">5-5</button>
+                                    <button type="button" class="qty-chip" onclick="setRange(5, 10)">5-10</button>
                                 </div>
                             </div>
                         </div>
@@ -771,7 +791,7 @@
                             </svg>
                             CẬP NHẬT TẤT CẢ
                         </button>
-                        <button class="btn-ui btn-cyan" style="width:100%;" onclick="installMore()" id="btnInstallMore">CÀI THÊM TAB</button>
+                        <button class="btn-ui btn-cyan" style="width:100%;" onclick="installRange()" id="btnInstallMore">CÀI THEO PHẠM VI</button>
                     </div>
                 </div>
             </div>
@@ -854,14 +874,47 @@
             try { localStorage.setItem('afm_theme', theme); } catch (e) {}
         }
 
-        function stepQty(delta) {
-            const input = document.getElementById('installQty');
-            input.value = Math.max(1, Math.min(100, (parseInt(input.value, 10) || 1) + delta));
+        function getSlotRange() {
+            const fromEl = document.getElementById('slotFrom');
+            const toEl = document.getElementById('slotTo');
+            const rawFrom = Math.max(1, Math.min(100, parseInt(fromEl ? fromEl.value : '1', 10) || 1));
+            const rawTo = Math.max(1, Math.min(100, parseInt(toEl ? toEl.value : '5', 10) || rawFrom));
+            return { from: Math.min(rawFrom, rawTo), to: Math.max(rawFrom, rawTo) };
         }
 
-        function setQty(n) {
-            const input = document.getElementById('installQty');
-            input.value = Math.max(1, Math.min(100, parseInt(n, 10) || 1));
+        function updateRangeSummary() {
+            const r = getSlotRange();
+            const count = (r.to - r.from) + 1;
+            const el = document.getElementById('rangeSummary');
+            if (el) {
+                el.innerText = r.from === r.to ? `Chỉ Tab #${r.from}` : `Tab #${r.from} → #${r.to} (${count} tab)`;
+            }
+        }
+
+        function stepRange(id, delta) {
+            const input = document.getElementById(id);
+            if (!input) return;
+            const nextVal = Math.max(1, Math.min(100, (parseInt(input.value, 10) || 1) + delta));
+            input.value = nextVal;
+            const fromEl = document.getElementById('slotFrom');
+            const toEl = document.getElementById('slotTo');
+            if (fromEl && toEl) {
+                const f = parseInt(fromEl.value, 10) || 1;
+                const t = parseInt(toEl.value, 10) || 1;
+                if (id === 'slotFrom' && f > t) toEl.value = f;
+                if (id === 'slotTo' && t < f) fromEl.value = t;
+            }
+            updateRangeSummary();
+        }
+
+        function setRange(fromVal, toVal) {
+            const f = Math.max(1, Math.min(100, parseInt(fromVal, 10) || 1));
+            const t = Math.max(f, Math.min(100, parseInt(toVal, 10) || f));
+            const fromEl = document.getElementById('slotFrom');
+            const toEl = document.getElementById('slotTo');
+            if (fromEl) fromEl.value = f;
+            if (toEl) toEl.value = t;
+            updateRangeSummary();
         }
 
         function showToast(text, type = 'success') {
@@ -1129,18 +1182,19 @@
 
         function updateAll() { triggerAction('update_all', 0); }
         function syncDesired() { triggerAction('sync_desired', 0); }
-        function installMore() {
-            const qty = parseInt(document.getElementById('installQty').value, 10) || 1;
-            triggerAction('install_more', qty);
+        function installRange() {
+            const r = getSlotRange();
+            triggerAction('install_range', `${r.from}-${r.to}`, { from_slot: r.from, to_slot: r.to });
         }
+        function installMore() { installRange(); }
         function downloadAndInstall() {
             const branch = document.getElementById('branchList').value;
             if (!branch) {
                 showToast('Chưa chọn Client nào để tải.', 'error');
                 return;
             }
-            const qty = Math.max(1, Math.min(100, parseInt(document.getElementById('installQty').value, 10) || 1));
-            triggerAction('switch', branch, { auto_install_qty: qty });
+            const r = getSlotRange();
+            triggerAction('switch', branch, { from_slot: r.from, to_slot: r.to });
         }
         function switchBranchOnly() {
             const branch = document.getElementById('branchList').value;
@@ -1197,6 +1251,7 @@
                 if (savedTheme) setTheme(savedTheme);
             } catch (e) {}
 
+            updateRangeSummary();
             await fetchStatus();
             await fetchClones();
             await fetchBranches();

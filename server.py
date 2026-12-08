@@ -5,6 +5,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import queue
 import re
 import shlex
 import shutil
@@ -398,6 +399,7 @@ class FleetManager:
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
+        self.pkg_cache_lock = threading.Lock()
         self.config = load_json_file(
             CONFIG_PATH,
             {
@@ -586,21 +588,41 @@ class FleetManager:
         return {idx + 1: {"file": name, "size": 0, "sha256": ""} for idx, name in enumerate(apks)}
 
     def _load_pkg_cache(self, branch_dir: Path) -> Dict[str, str]:
-        p = branch_dir / "pkg_cache.json"
-        if p.is_file():
-            try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return {str(k): str(v) for k, v in data.items()}
-            except (ValueError, OSError):
-                pass
-        return {}
+        with self.pkg_cache_lock:
+            p = branch_dir / "pkg_cache.json"
+            if p.is_file():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        return {str(k): str(v) for k, v in data.items()}
+                except (ValueError, OSError):
+                    pass
+            return {}
 
     def _save_pkg_cache(self, branch_dir: Path, cache: Dict[str, str]) -> None:
-        try:
-            save_json_file(branch_dir / "pkg_cache.json", cache)
-        except OSError:
-            pass
+        with self.pkg_cache_lock:
+            try:
+                save_json_file(branch_dir / "pkg_cache.json", cache)
+            except OSError:
+                pass
+
+    def _update_pkg_cache_entry(self, branch_dir: Path, apk_name: str, pkg_name: str) -> None:
+        with self.pkg_cache_lock:
+            p = branch_dir / "pkg_cache.json"
+            cache: Dict[str, str] = {}
+            if p.is_file():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        cache = {str(k): str(v) for k, v in data.items()}
+                except (ValueError, OSError):
+                    pass
+            if cache.get(apk_name) != pkg_name:
+                cache[apk_name] = pkg_name
+                try:
+                    save_json_file(p, cache)
+                except OSError:
+                    pass
 
     def get_clones(self) -> List[Dict[str, Any]]:
         installed_pkgs = self.list_installed_packages()
@@ -676,7 +698,14 @@ class FleetManager:
         result.sort(key=lambda x: x["id"])
         return result
 
-    def start_action(self, action_type: str, value: Any, auto_install_qty: int = 0) -> Tuple[bool, str]:
+    def start_action(
+        self,
+        action_type: str,
+        value: Any,
+        auto_install_qty: int = 0,
+        from_slot: int = 0,
+        to_slot: int = 0,
+    ) -> Tuple[bool, str]:
         with self.lock:
             if self.working:
                 return False, "Another task is currently running."
@@ -687,17 +716,26 @@ class FleetManager:
 
         thread = threading.Thread(
             target=self._run_action_worker,
-            args=(action_type, value, auto_install_qty),
+            args=(action_type, value, auto_install_qty, from_slot, to_slot),
             daemon=True,
         )
         thread.start()
         return True, "Task started."
 
-    def _run_action_worker(self, action_type: str, value: Any, auto_install_qty: int = 0) -> None:
+    def _run_action_worker(
+        self,
+        action_type: str,
+        value: Any,
+        auto_install_qty: int = 0,
+        from_slot: int = 0,
+        to_slot: int = 0,
+    ) -> None:
         try:
             if action_type == "switch":
                 self._action_switch(str(value))
-                if auto_install_qty > 0:
+                if from_slot > 0 and to_slot > 0:
+                    self._action_install_range(from_slot, to_slot)
+                elif auto_install_qty > 0:
                     installed_cnt = sum(1 for s in self.get_clones() if s.get("installed"))
                     if installed_cnt > 0:
                         self._action_update_all()
@@ -707,6 +745,8 @@ class FleetManager:
                         self._action_install_more(auto_install_qty)
             elif action_type == "install_one":
                 self._action_install_one(int(value))
+            elif action_type == "install_range":
+                self._action_install_range(from_slot, to_slot, value)
             elif action_type == "install_more":
                 self._action_install_more(int(value))
             elif action_type == "update_all":
@@ -788,7 +828,8 @@ class FleetManager:
         dest_path: Path,
         expected_sha256: str,
         slot_id: int = 0,
-        threads: int = 6,
+        threads: int = 8,
+        on_bytes: Optional[Any] = None,
     ) -> None:
         try:
             self._download_remote_zip_entry_once(
@@ -799,6 +840,7 @@ class FleetManager:
                 expected_sha256=expected_sha256,
                 slot_id=slot_id,
                 threads=threads,
+                on_bytes=on_bytes,
             )
         except ValueError:
             if threads > 1:
@@ -811,6 +853,7 @@ class FleetManager:
                     expected_sha256=expected_sha256,
                     slot_id=slot_id,
                     threads=1,
+                    on_bytes=on_bytes,
                 )
             else:
                 raise
@@ -823,7 +866,8 @@ class FleetManager:
         dest_path: Path,
         expected_sha256: str,
         slot_id: int = 0,
-        threads: int = 6,
+        threads: int = 8,
+        on_bytes: Optional[Any] = None,
     ) -> None:
         method = int(entry.get("method", 0))
         if method not in (0, 8):
@@ -902,17 +946,20 @@ class FleetManager:
 
                                 def record_bytes(buf: bytes) -> int:
                                     n = len(buf)
-                                    with prog_lock:
-                                        downloaded[0] += n
-                                        now = time.monotonic()
-                                        if now - last_emit[0] >= 0.25:
-                                            last_emit[0] = now
-                                            elapsed = max(0.05, now - start_t)
-                                            speed = (downloaded[0] / (1024 * 1024)) / elapsed
-                                            pct = 10 + int((downloaded[0] / comp_size) * 65)
-                                            mb_d = downloaded[0] // (1024 * 1024)
-                                            mb_t = max(1, comp_size // (1024 * 1024))
-                                            self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
+                                    if on_bytes is not None:
+                                        on_bytes(n)
+                                    else:
+                                        with prog_lock:
+                                            downloaded[0] += n
+                                            now = time.monotonic()
+                                            if now - last_emit[0] >= 0.25:
+                                                last_emit[0] = now
+                                                elapsed = max(0.05, now - start_t)
+                                                speed = (downloaded[0] / (1024 * 1024)) / elapsed
+                                                pct = 10 + int((downloaded[0] / comp_size) * 65)
+                                                mb_d = downloaded[0] // (1024 * 1024)
+                                                mb_t = max(1, comp_size // (1024 * 1024))
+                                                self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
                                     return n
 
                                 if use_pwrite:
@@ -1080,7 +1127,12 @@ class FleetManager:
                 return item
         raise ValueError(f"Slot #{slot_id} not found.")
 
-    def _resolve_slot_apk(self, slot: Dict[str, Any]) -> Path:
+    def _resolve_slot_apk(
+        self,
+        slot: Dict[str, Any],
+        threads: int = 8,
+        on_bytes: Optional[Any] = None,
+    ) -> Path:
         branch = self._active_branch()
         if not branch or not BRANCH_RE.match(branch):
             raise ValueError("No active branch selected. Switch branch first.")
@@ -1130,7 +1182,7 @@ class FleetManager:
             if not entry:
                 raise ValueError(f"{apk_name} not found in remote_index.json for branch '{branch}'.")
             zip_url = str(ridx_cache.get("zip_url") or f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip")
-            self.add_log(f"Downloading {apk_name} on-demand (6 threads)...")
+            self.add_log(f"Downloading {apk_name} on-demand ({threads} threads)...")
             self._download_remote_zip_entry(
                 zip_url=zip_url,
                 fname=apk_name,
@@ -1138,21 +1190,19 @@ class FleetManager:
                 dest_path=apk_path,
                 expected_sha256=exp_sha,
                 slot_id=int(slot["id"]),
-                threads=6,
+                threads=threads,
+                on_bytes=on_bytes,
             )
             extracted_pkg = extract_apk_package_name(apk_path)
             if extracted_pkg:
-                pkg_cache = self._load_pkg_cache(branch_dir)
-                pkg_cache[apk_name] = extracted_pkg
-                self._save_pkg_cache(branch_dir, pkg_cache)
+                self._update_pkg_cache_entry(branch_dir, apk_name, extracted_pkg)
                 slot["pkg"] = extracted_pkg
 
         if not apk_path.exists():
             raise ValueError(f"APK file missing: {apk_path}")
         return apk_path
 
-    def _install_slot(self, slot: Dict[str, Any]) -> None:
-        apk_path = self._resolve_slot_apk(slot)
+    def _install_slot_file(self, slot: Dict[str, Any], apk_path: Path) -> None:
         pkg = str(slot.get("pkg", "") or apk_path.name)
         self.add_log(f"Installing Slot #{slot['id']} ({pkg}) using {apk_path.name}...")
 
@@ -1188,11 +1238,133 @@ class FleetManager:
 
         self.add_log(f"Slot #{slot['id']} ({pkg}) installed successfully.")
 
+    def _install_slot(self, slot: Dict[str, Any]) -> None:
+        apk_path = self._resolve_slot_apk(slot, threads=8, on_bytes=None)
+        self._install_slot_file(slot, apk_path)
+
+    def _deploy_slots_parallel(self, targets: List[Dict[str, Any]], label_prefix: str) -> None:
+        if len(targets) == 1:
+            self._install_slot(targets[0])
+            return
+
+        total_count = len(targets)
+        max_parallel_files = min(5, total_count)
+        per_file_threads = 3 if max_parallel_files >= 4 else (4 if max_parallel_files >= 2 else 8)
+        total_bytes = sum(int(s.get("expected_size", 0) or 0) for s in targets if not s.get("downloaded"))
+
+        batch_lock = threading.Lock()
+        downloaded_bytes = [0]
+        files_downloaded = [0]
+        files_installed = [0]
+        active_dl = [0]
+        last_emit = [time.monotonic()]
+        start_t = time.monotonic()
+        slot_errors: List[str] = []
+        install_q: queue.Queue = queue.Queue()
+
+        def emit_status(force: bool = False) -> None:
+            with batch_lock:
+                now = time.monotonic()
+                if not force and now - last_emit[0] < 0.25:
+                    return
+                last_emit[0] = now
+                elapsed = max(0.05, now - start_t)
+                speed = (downloaded_bytes[0] / (1024 * 1024)) / elapsed
+                dl_cnt = files_downloaded[0]
+                inst_cnt = files_installed[0]
+                act_cnt = active_dl[0]
+                mb_d = downloaded_bytes[0] // (1024 * 1024)
+                mb_t = max(1, total_bytes // (1024 * 1024)) if total_bytes > 0 else 0
+
+                if dl_cnt < total_count:
+                    dl_part = (downloaded_bytes[0] / total_bytes) if total_bytes > 0 else (dl_cnt / total_count)
+                    pct = 8 + int(min(1.0, dl_part) * 72) + int((inst_cnt / total_count) * 15)
+                    size_txt = f"{mb_d}/{mb_t} MB" if mb_t > 0 else f"{mb_d} MB"
+                    msg = f"TẢI SONG SONG {max(1, act_cnt)} FILE ({size_txt} • {speed:.1f} MB/s) | CÀI {inst_cnt}/{total_count}"
+                else:
+                    pct = 80 + int((inst_cnt / total_count) * 18)
+                    msg = f"{label_prefix} {inst_cnt}/{total_count}"
+            self.set_progress(True, min(98, pct), msg)
+
+        def on_delta(delta: int) -> None:
+            with batch_lock:
+                downloaded_bytes[0] += delta
+            emit_status(force=False)
+
+        def download_worker(slot: Dict[str, Any]) -> None:
+            with batch_lock:
+                active_dl[0] += 1
+            emit_status(force=True)
+            try:
+                apk_path = self._resolve_slot_apk(slot, threads=per_file_threads, on_bytes=on_delta)
+                install_q.put((slot, apk_path))
+            except Exception as exc:
+                err_txt = f"Slot #{slot['id']}: {exc}"
+                self.add_log(f"ERROR [{err_txt}]")
+                with batch_lock:
+                    slot_errors.append(err_txt)
+            finally:
+                with batch_lock:
+                    files_downloaded[0] += 1
+                    active_dl[0] = max(0, active_dl[0] - 1)
+                emit_status(force=True)
+
+        def install_worker() -> None:
+            while True:
+                item = install_q.get()
+                try:
+                    if item is None:
+                        return
+                    slot, apk_path = item
+                    self._install_slot_file(slot, apk_path)
+                    with batch_lock:
+                        files_installed[0] += 1
+                    emit_status(force=True)
+                except Exception as exc:
+                    err_txt = f"Slot #{slot['id']}: {exc}"
+                    self.add_log(f"ERROR [{err_txt}]")
+                    with batch_lock:
+                        slot_errors.append(err_txt)
+                finally:
+                    install_q.task_done()
+
+        self.add_log(f"Starting parallel deploy: {total_count} file(s), up to {max_parallel_files} files at once...")
+        emit_status(force=True)
+        installer_thread = threading.Thread(target=install_worker, daemon=True)
+        installer_thread.start()
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_parallel_files) as pool:
+                futs = [pool.submit(download_worker, s) for s in targets]
+                for fut in concurrent.futures.as_completed(futs):
+                    fut.result()
+        finally:
+            install_q.put(None)
+            installer_thread.join()
+
+        if slot_errors:
+            raise RuntimeError("Hoàn tất một phần — lỗi: " + " | ".join(slot_errors))
+
     def _action_install_one(self, slot_id: int) -> None:
         slot = self._find_slot(slot_id)
         self.set_progress(True, 35, f"INSTALLING SLOT #{slot_id}")
         self._install_slot(slot)
         self.set_progress(True, 100, f"INSTALLED SLOT #{slot_id}")
+
+    def _action_install_range(self, from_slot: int, to_slot: int, raw_value: Any = None) -> None:
+        if (from_slot <= 0 or to_slot <= 0) and raw_value is not None:
+            m = re.match(r"^\s*(\d+)\s*[-:]\s*(\d+)\s*$", str(raw_value))
+            if m:
+                from_slot = int(m.group(1))
+                to_slot = int(m.group(2))
+        if from_slot <= 0 or to_slot <= 0:
+            raise ValueError("Phạm vi Tab không hợp lệ.")
+        lo, hi = min(from_slot, to_slot), max(from_slot, to_slot)
+        targets = [s for s in self.get_clones() if lo <= int(s["id"]) <= hi and s.get("apk")]
+        if not targets:
+            raise ValueError(f"Không tìm thấy Slot nào trong phạm vi #{lo} → #{hi}.")
+        self._deploy_slots_parallel(targets, "ĐANG CÀI ĐẶT")
+        self.add_log(f"Range deploy #{lo}->#{hi} completed ({len(targets)} slot(s)).")
 
     def _action_install_more(self, qty: int) -> None:
         if qty < 1:
@@ -1202,12 +1374,8 @@ class FleetManager:
             self.add_log("No available un-installed slots to deploy.")
             return
 
-        total = len(targets)
-        for idx, slot in enumerate(targets, start=1):
-            pct = int((idx - 1) / total * 90) + 10
-            self.set_progress(True, pct, f"DEPLOYING {idx}/{total} (SLOT #{slot['id']})")
-            self._install_slot(slot)
-        self.add_log(f"Batch deploy completed ({total} slot(s)).")
+        self._deploy_slots_parallel(targets, "ĐANG CÀI ĐẶT")
+        self.add_log(f"Batch deploy completed ({len(targets)} slot(s)).")
 
     def _action_update_all(self) -> None:
         targets = [s for s in self.get_clones() if s["installed"] and s.get("apk")]
@@ -1215,12 +1383,8 @@ class FleetManager:
             self.add_log("No installed slots to update.")
             return
 
-        total = len(targets)
-        for idx, slot in enumerate(targets, start=1):
-            pct = int((idx - 1) / total * 90) + 10
-            self.set_progress(True, pct, f"UPDATING {idx}/{total} (SLOT #{slot['id']})")
-            self._install_slot(slot)
-        self.add_log(f"Updated {total} installed slot(s).")
+        self._deploy_slots_parallel(targets, "ĐANG CẬP NHẬT")
+        self.add_log(f"Updated {len(targets)} installed slot(s).")
 
     def _action_clear_data(self, slot_id: int) -> None:
         slot = self._find_slot(slot_id)
@@ -1358,11 +1522,17 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
             auto_install_qty = int(body.get("auto_install_qty", 0) or 0)
         except (TypeError, ValueError):
             auto_install_qty = 0
+        try:
+            from_slot = int(body.get("from_slot", 0) or 0)
+            to_slot = int(body.get("to_slot", 0) or 0)
+        except (TypeError, ValueError):
+            from_slot = 0
+            to_slot = 0
         if not action_type:
             self._send_json(400, {"error": "Missing 'type' field"})
             return
 
-        ok, msg = MANAGER.start_action(str(action_type), value, auto_install_qty)
+        ok, msg = MANAGER.start_action(str(action_type), value, auto_install_qty, from_slot, to_slot)
         if not ok:
             self._send_json(409, {"error": msg})
             return
