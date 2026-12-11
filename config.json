@@ -1,6 +1,7 @@
 {
   "github_repo": "ppcyt-2k/apk-fleet-manager",
   "release_tag": "base-release",
+  "download_proxy": "https://apk-fleet-proxy.ppcyt-fleet.workers.dev",
   "host": "127.0.0.1",
   "port": 8080,
   "use_su": true,

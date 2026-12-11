@@ -425,6 +425,7 @@ class FleetManager:
             {
                 "github_repo": "YOUR_USER/YOUR_REPO",
                 "release_tag": "base-release",
+                "download_proxy": "",
                 "host": "127.0.0.1",
                 "port": 8080,
                 "use_su": True,
@@ -483,6 +484,7 @@ class FleetManager:
             return {
                 "github_repo": self._github_repo(),
                 "release_tag": self._release_tag(),
+                "download_proxy": self._download_proxy(),
                 "use_su": bool(self.config.get("use_su", True)),
                 "verify_sha256": bool(self.config.get("verify_sha256", True)),
             }
@@ -490,20 +492,25 @@ class FleetManager:
     def update_config(self, body: Dict[str, Any]) -> Tuple[bool, str]:
         repo = str(body.get("github_repo", self._github_repo())).strip()
         tag = str(body.get("release_tag", self._release_tag())).strip()
+        proxy = str(body.get("download_proxy", self._download_proxy())).strip().rstrip("/")
         if not REPO_RE.match(repo):
             return False, "Invalid github_repo format (expected owner/repo)."
         if not TAG_RE.match(tag):
             return False, "Invalid release_tag format."
+        if proxy and not proxy.startswith("https://"):
+            return False, "Invalid download_proxy format (must start with https:// or be empty)."
 
         with self.lock:
             self.config["github_repo"] = repo
             self.config["release_tag"] = tag
+            if "download_proxy" in body:
+                self.config["download_proxy"] = proxy
             if "use_su" in body:
                 self.config["use_su"] = bool(body["use_su"])
             if "verify_sha256" in body:
                 self.config["verify_sha256"] = bool(body["verify_sha256"])
             save_json_file(CONFIG_PATH, self.config)
-        self.add_log(f"Updated config: repo={repo}, tag={tag}")
+        self.add_log(f"Updated config: repo={repo}, tag={tag}, proxy={proxy or 'direct'}")
         return True, "Configuration saved."
 
     def _github_repo(self) -> str:
@@ -511,6 +518,18 @@ class FleetManager:
 
     def _release_tag(self) -> str:
         return str(self.config.get("release_tag", "base-release")).strip()
+
+    def _download_proxy(self) -> str:
+        proxy = str(self.config.get("download_proxy", "") or "").strip().rstrip("/")
+        return proxy if proxy.startswith("https://") else ""
+
+    def _release_asset_url(self, asset_name: str, use_proxy: bool = True) -> str:
+        repo = self._github_repo()
+        tag = self._release_tag()
+        proxy = self._download_proxy() if use_proxy else ""
+        if proxy:
+            return f"{proxy}/releases/{tag}/{asset_name}"
+        return f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
 
     def _active_branch(self) -> str:
         with self.lock:
@@ -807,15 +826,17 @@ class FleetManager:
         tmp_dest.replace(dest)
 
     def _fetch_checksums(self) -> Dict[str, str]:
-        repo = self._github_repo()
-        tag = self._release_tag()
-        url = f"https://github.com/{repo}/releases/download/{tag}/checksums.sha256"
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                return parse_checksums_text(resp.read().decode("utf-8", errors="replace"))
-        except (urllib.error.URLError, TimeoutError):
-            return {}
+        primary = self._release_asset_url("checksums.sha256", use_proxy=True)
+        direct = self._release_asset_url("checksums.sha256", use_proxy=False)
+        urls = [primary] if primary == direct else [primary, direct]
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return parse_checksums_text(resp.read().decode("utf-8", errors="replace"))
+            except (urllib.error.URLError, TimeoutError):
+                continue
+        return {}
 
     def _clean_other_branch_apks(self, active_branch: str) -> None:
         for child in CACHE_DIR.iterdir():
@@ -1088,20 +1109,29 @@ class FleetManager:
             raise ValueError("github_repo is still set to YOUR_USER/YOUR_REPO in config.json")
 
         zip_name = f"{branch}.zip"
-        url = f"https://github.com/{repo}/releases/download/{tag}/{zip_name}"
+        primary_url = self._release_asset_url(zip_name, use_proxy=True)
+        direct_url = self._release_asset_url(zip_name, use_proxy=False)
+        active_url = primary_url
         zip_path = CACHE_DIR / zip_name
         extract_dir = CACHE_DIR / branch
 
         self._clean_other_branch_apks(branch)
 
-        self.add_log(f"Reading index for {branch} (HTTP Range)...")
+        self.add_log(f"Reading index for {branch} (HTTP Range via {'CF proxy' if primary_url != direct_url else 'GitHub'})...")
         self.set_progress(True, 20, f"ĐANG ĐỌC MỤC LỤC {branch}")
         try:
-            idx = fetch_remote_zip_index(url, timeout=15)
+            try:
+                idx = fetch_remote_zip_index(primary_url, timeout=15)
+            except Exception as proxy_err:
+                if primary_url == direct_url:
+                    raise
+                self.add_log(f"Proxy index error ({proxy_err}); falling back to GitHub direct...")
+                active_url = direct_url
+                idx = fetch_remote_zip_index(direct_url, timeout=15)
             extract_dir.mkdir(parents=True, exist_ok=True)
             save_json_file(
                 extract_dir / "remote_index.json",
-                {"zip_url": url, "total_size": idx["total_size"], "entries": idx["entries"]},
+                {"zip_url": active_url, "total_size": idx["total_size"], "entries": idx["entries"]},
             )
 
             manifest_obj: Optional[Dict[str, Any]] = None
@@ -1152,7 +1182,13 @@ class FleetManager:
 
         self.add_log(f"Downloading {branch}...")
         self.set_progress(True, 10, f"DOWNLOADING {branch}")
-        self._download_with_progress(url, zip_path, branch)
+        try:
+            self._download_with_progress(active_url, zip_path, branch)
+        except Exception as dl_err:
+            if active_url == direct_url:
+                raise
+            self.add_log(f"Proxy download error ({dl_err}); falling back to GitHub direct...")
+            self._download_with_progress(direct_url, zip_path, branch)
 
         if self.config.get("verify_sha256", True):
             self.set_progress(True, 75, f"VERIFYING {branch}")
@@ -1245,19 +1281,39 @@ class FleetManager:
                     entry = matches[0]
             if not entry:
                 raise ValueError(f"{apk_name} not found in remote_index.json for branch '{branch}'.")
-            zip_url = str(ridx_cache.get("zip_url") or f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip")
+            direct_url = self._release_asset_url(f"{branch}.zip", use_proxy=False)
+            if self._download_proxy():
+                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=True)
+            else:
+                zip_url = str(ridx_cache.get("zip_url") or direct_url)
             self.add_log(f"Downloading {apk_name} on-demand ({threads} threads)...")
-            self._download_remote_zip_entry(
-                zip_url=zip_url,
-                fname=apk_name,
-                entry=entry,
-                dest_path=apk_path,
-                expected_sha256=exp_sha,
-                slot_id=int(slot["id"]),
-                threads=threads,
-                on_bytes=on_bytes,
-                resolved_url_hint=resolved_url_hint,
-            )
+            try:
+                self._download_remote_zip_entry(
+                    zip_url=zip_url,
+                    fname=apk_name,
+                    entry=entry,
+                    dest_path=apk_path,
+                    expected_sha256=exp_sha,
+                    slot_id=int(slot["id"]),
+                    threads=threads,
+                    on_bytes=on_bytes,
+                    resolved_url_hint=resolved_url_hint,
+                )
+            except Exception as dl_err:
+                if zip_url == direct_url:
+                    raise
+                self.add_log(f"Proxy stream failed for {apk_name} ({dl_err}); retrying via GitHub direct...")
+                self._download_remote_zip_entry(
+                    zip_url=direct_url,
+                    fname=apk_name,
+                    entry=entry,
+                    dest_path=apk_path,
+                    expected_sha256=exp_sha,
+                    slot_id=int(slot["id"]),
+                    threads=threads,
+                    on_bytes=on_bytes,
+                    resolved_url_hint="",
+                )
             extracted_pkg = extract_apk_package_name(apk_path)
             if extracted_pkg:
                 self._update_pkg_cache_entry(branch_dir, apk_name, extracted_pkg)
@@ -1321,14 +1377,17 @@ class FleetManager:
         branch = self._active_branch()
         if branch and BRANCH_RE.match(branch):
             ridx_path = CACHE_DIR / branch / "remote_index.json"
-            zip_url = f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip"
-            if ridx_path.is_file():
-                try:
-                    rc_data = json.loads(ridx_path.read_text(encoding="utf-8"))
-                    if isinstance(rc_data, dict) and rc_data.get("zip_url"):
-                        zip_url = str(rc_data["zip_url"])
-                except ValueError:
-                    pass
+            if self._download_proxy():
+                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=True)
+            else:
+                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=False)
+                if ridx_path.is_file():
+                    try:
+                        rc_data = json.loads(ridx_path.read_text(encoding="utf-8"))
+                        if isinstance(rc_data, dict) and rc_data.get("zip_url"):
+                            zip_url = str(rc_data["zip_url"])
+                    except ValueError:
+                        pass
             try:
                 shared_resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
             except Exception:
