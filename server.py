@@ -2,6 +2,7 @@
 """Local HTTP API and Web UI server for APK Fleet Manager."""
 
 import concurrent.futures
+from collections import deque
 import hashlib
 import json
 import os
@@ -144,6 +145,18 @@ def safe_extract_zip(zip_path: Path, dest_dir: Path) -> List[str]:
             extracted.append(member_name)
 
     return extracted
+
+
+def _calc_rolling_speed(samples: deque, now: float, start_t: float, window_sec: float = 3.0) -> float:
+    """Compute recent transfer speed in MB/s over a sliding time window."""
+    cutoff = now - window_sec
+    while samples and samples[0][0] < cutoff:
+        samples.popleft()
+    if not samples:
+        return 0.0
+    window_bytes = sum(item[1] for item in samples)
+    span = max(0.25, min(window_sec, now - samples[0][0]) if len(samples) > 1 else (now - start_t))
+    return (window_bytes / (1024 * 1024)) / span
 
 
 class RangeUnsupportedError(Exception):
@@ -838,6 +851,7 @@ class FleetManager:
         slot_id: int = 0,
         threads: int = 8,
         on_bytes: Optional[Any] = None,
+        resolved_url_hint: str = "",
     ) -> None:
         try:
             self._download_remote_zip_entry_once(
@@ -849,6 +863,7 @@ class FleetManager:
                 slot_id=slot_id,
                 threads=threads,
                 on_bytes=on_bytes,
+                resolved_url_hint=resolved_url_hint,
             )
         except ValueError:
             if threads > 1:
@@ -862,6 +877,7 @@ class FleetManager:
                     slot_id=slot_id,
                     threads=1,
                     on_bytes=on_bytes,
+                    resolved_url_hint=resolved_url_hint,
                 )
             else:
                 raise
@@ -876,15 +892,24 @@ class FleetManager:
         slot_id: int = 0,
         threads: int = 8,
         on_bytes: Optional[Any] = None,
+        resolved_url_hint: str = "",
     ) -> None:
         method = int(entry.get("method", 0))
         if method not in (0, 8):
             raise RuntimeError(f"Unsupported ZIP compression method {method} for {fname}")
 
-        resolved_url, _ = _resolve_range_target(zip_url, timeout=20)
+        if resolved_url_hint:
+            resolved_url = resolved_url_hint
+        else:
+            resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
+
         offset = int(entry["offset"])
         comp_size = int(entry["comp_size"])
-        lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=20)
+        try:
+            lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=15)
+        except Exception:
+            resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
+            lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=15)
         if len(lh) < 30 or lh[:4] != b"PK\x03\x04":
             raise RuntimeError(f"Invalid ZIP local header for {fname}")
         lh_nlen, lh_elen = struct.unpack_from("<HH", lh, 26)
@@ -900,6 +925,7 @@ class FleetManager:
         active_url = [resolved_url]
         prog_lock = threading.Lock()
         downloaded = [0]
+        speed_window: deque = deque()
         last_emit = [time.monotonic()]
         start_t = time.monotonic()
 
@@ -922,10 +948,16 @@ class FleetManager:
 
                 use_pwrite = hasattr(os, "pwrite")
 
+                def refresh_active_url() -> str:
+                    new_url, _ = _resolve_range_target(zip_url, timeout=15)
+                    with url_lock:
+                        active_url[0] = new_url
+                    return new_url
+
                 def fetch_slice(rel_start: int, expected_len: int) -> None:
                     done = 0
                     last_err: Optional[Exception] = None
-                    for attempt in range(4):
+                    for attempt in range(8):
                         if done >= expected_len:
                             return
                         r_start = data_start + rel_start + done
@@ -934,14 +966,14 @@ class FleetManager:
                             with url_lock:
                                 cur_url = active_url[0]
                             try:
-                                resp = _open_range(cur_url, r_start, r_end, timeout=30)
+                                resp = _open_range(cur_url, r_start, r_end, timeout=15)
                             except urllib.error.HTTPError as he:
-                                if he.code in (403, 410):
+                                if he.code in (403, 410, 429, 500, 502, 503, 504):
                                     he.close()
-                                    new_url, _ = _resolve_range_target(zip_url, timeout=20)
-                                    with url_lock:
-                                        active_url[0] = new_url
-                                    resp = _open_range(new_url, r_start, r_end, timeout=30)
+                                    if he.code == 429:
+                                        time.sleep(min(2.0, 0.5 * (attempt + 1)))
+                                    new_url = refresh_active_url()
+                                    resp = _open_range(new_url, r_start, r_end, timeout=15)
                                 else:
                                     raise
                             with resp:
@@ -960,10 +992,10 @@ class FleetManager:
                                         with prog_lock:
                                             downloaded[0] += n
                                             now = time.monotonic()
+                                            speed_window.append((now, n))
                                             if now - last_emit[0] >= 0.25:
                                                 last_emit[0] = now
-                                                elapsed = max(0.05, now - start_t)
-                                                speed = (downloaded[0] / (1024 * 1024)) / elapsed
+                                                speed = _calc_rolling_speed(speed_window, now, start_t)
                                                 pct = 10 + int((downloaded[0] / comp_size) * 65)
                                                 mb_d = downloaded[0] // (1024 * 1024)
                                                 mb_t = max(1, comp_size // (1024 * 1024))
@@ -974,7 +1006,7 @@ class FleetManager:
                                     fd = os.open(str(raw_part), os.O_RDWR)
                                     try:
                                         while done < expected_len:
-                                            buf = resp.read(min(131072, expected_len - done))
+                                            buf = resp.read(min(262144, expected_len - done))
                                             if not buf:
                                                 break
                                             written = 0
@@ -990,7 +1022,7 @@ class FleetManager:
                                     with raw_part.open("r+b") as wf:
                                         wf.seek(rel_start + done)
                                         while done < expected_len:
-                                            buf = resp.read(min(131072, expected_len - done))
+                                            buf = resp.read(min(262144, expected_len - done))
                                             if not buf:
                                                 break
                                             wf.write(buf)
@@ -1002,8 +1034,13 @@ class FleetManager:
                             raise
                         except Exception as exc:
                             last_err = exc
-                        if attempt < 3:
-                            time.sleep(0.3 * (attempt + 1))
+                            if attempt >= 2:
+                                try:
+                                    refresh_active_url()
+                                except Exception:
+                                    pass
+                        if attempt < 7:
+                            time.sleep(min(2.0, 0.35 * (attempt + 1)))
                     raise last_err or RuntimeError("Failed Range slice download")
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=len(slices)) as pool:
@@ -1150,6 +1187,7 @@ class FleetManager:
         slot: Dict[str, Any],
         threads: int = 8,
         on_bytes: Optional[Any] = None,
+        resolved_url_hint: str = "",
     ) -> Path:
         branch = self._active_branch()
         if not branch or not BRANCH_RE.match(branch):
@@ -1218,6 +1256,7 @@ class FleetManager:
                 slot_id=int(slot["id"]),
                 threads=threads,
                 on_bytes=on_bytes,
+                resolved_url_hint=resolved_url_hint,
             )
             extracted_pkg = extract_apk_package_name(apk_path)
             if extracted_pkg:
@@ -1274,12 +1313,30 @@ class FleetManager:
             return
 
         total_count = len(targets)
-        max_parallel_files = min(5, total_count)
-        per_file_threads = 3 if max_parallel_files >= 4 else (4 if max_parallel_files >= 2 else 8)
+        max_parallel_files = min(2, total_count)
+        per_file_threads = 4 if max_parallel_files >= 2 else 8
         total_bytes = sum(int(s.get("expected_size", 0) or 0) for s in targets if not s.get("downloaded"))
+
+        shared_resolved_url = ""
+        branch = self._active_branch()
+        if branch and BRANCH_RE.match(branch):
+            ridx_path = CACHE_DIR / branch / "remote_index.json"
+            zip_url = f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip"
+            if ridx_path.is_file():
+                try:
+                    rc_data = json.loads(ridx_path.read_text(encoding="utf-8"))
+                    if isinstance(rc_data, dict) and rc_data.get("zip_url"):
+                        zip_url = str(rc_data["zip_url"])
+                except ValueError:
+                    pass
+            try:
+                shared_resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
+            except Exception:
+                shared_resolved_url = ""
 
         batch_lock = threading.Lock()
         downloaded_bytes = [0]
+        speed_samples: deque = deque()
         files_downloaded = [0]
         files_installed = [0]
         active_dl = [0]
@@ -1294,8 +1351,7 @@ class FleetManager:
                 if not force and now - last_emit[0] < 0.25:
                     return
                 last_emit[0] = now
-                elapsed = max(0.05, now - start_t)
-                speed = (downloaded_bytes[0] / (1024 * 1024)) / elapsed
+                speed = _calc_rolling_speed(speed_samples, now, start_t)
                 dl_cnt = files_downloaded[0]
                 inst_cnt = files_installed[0]
                 act_cnt = active_dl[0]
@@ -1315,6 +1371,7 @@ class FleetManager:
         def on_delta(delta: int) -> None:
             with batch_lock:
                 downloaded_bytes[0] += delta
+                speed_samples.append((time.monotonic(), delta))
             emit_status(force=False)
 
         def download_worker(slot: Dict[str, Any]) -> None:
@@ -1322,7 +1379,12 @@ class FleetManager:
                 active_dl[0] += 1
             emit_status(force=True)
             try:
-                apk_path = self._resolve_slot_apk(slot, threads=per_file_threads, on_bytes=on_delta)
+                apk_path = self._resolve_slot_apk(
+                    slot,
+                    threads=per_file_threads,
+                    on_bytes=on_delta,
+                    resolved_url_hint=shared_resolved_url,
+                )
                 install_q.put((slot, apk_path))
             except Exception as exc:
                 err_txt = f"Slot #{slot['id']}: {exc}"
