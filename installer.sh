@@ -41,12 +41,16 @@ fi
 
 if [ "$NEED_PYTHON" -eq 1 ] || [ "$SSL_BROKEN" -eq 1 ]; then
     echo "[*] Preparing runtime dependencies (python, openssl, ca-certificates)..."
-    if command -v pkg >/dev/null 2>&1; then
+    PKGS="openssl ca-certificates"
+    if [ "$NEED_PYTHON" -eq 1 ]; then
+        PKGS="python $PKGS"
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -y || true
+        # shellcheck disable=SC2086
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::="--force-confold" $PKGS
+    elif command -v pkg >/dev/null 2>&1; then
         DEBIAN_FRONTEND=noninteractive pkg update -y || true
-        PKGS="openssl ca-certificates"
-        if [ "$NEED_PYTHON" -eq 1 ]; then
-            PKGS="python $PKGS"
-        fi
         # shellcheck disable=SC2086
         DEBIAN_FRONTEND=noninteractive pkg install -y -o Dpkg::Options::="--force-confold" $PKGS
     fi
@@ -121,27 +125,85 @@ PYTHON_BIN="$(command -v python3 || command -v python)"
 PID_FILE="${DIR}/server.pid"
 LOG_FILE="${DIR}/server.log"
 
+BG=0
+OPEN_BROWSER=1
+for arg in "$@"; do
+    case "$arg" in
+        --bg) BG=1 ;;
+        --no-open) OPEN_BROWSER=0 ;;
+    esac
+done
+
+HOST="$("$PYTHON_BIN" -c "import json; print(json.load(open('${DIR}/config.json')).get('host','127.0.0.1'))")"
+PORT="$("$PYTHON_BIN" -c "import json; print(json.load(open('${DIR}/config.json')).get('port',8080))")"
+URL="http://${HOST}:${PORT}"
+
+wait_ready() {
+    "$PYTHON_BIN" - "$HOST" "$PORT" <<'PYEOF'
+import socket, sys, time
+host = sys.argv[1]
+port = int(sys.argv[2])
+for _ in range(25):
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            sys.exit(0)
+    except OSError:
+        time.sleep(0.2)
+sys.exit(0)
+PYEOF
+}
+
+open_browser() {
+    local target="$1"
+    if command -v termux-open-url >/dev/null 2>&1; then
+        if termux-open-url "$target" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    if command -v su >/dev/null 2>&1; then
+        if su -c "am start -a android.intent.action.VIEW -d '${target}'" >/dev/null 2>&1; then
+            return 0
+        fi
+        if su 0 /system/bin/sh -c "am start -a android.intent.action.VIEW -d '${target}'" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    env -u LD_PRELOAD am start --user 0 -a android.intent.action.VIEW -d "$target" >/dev/null 2>&1 && return 0
+    env -u LD_PRELOAD /system/bin/am start --user 0 -a android.intent.action.VIEW -d "$target" >/dev/null 2>&1 && return 0
+    env -u LD_PRELOAD /system/bin/am start -a android.intent.action.VIEW -d "$target" >/dev/null 2>&1 || true
+    return 0
+}
+
 if [ -f "$PID_FILE" ]; then
     OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
         echo "[!] Server is already running (PID $OLD_PID)."
+        echo "[+] Web UI: ${URL}"
+        if [ "$OPEN_BROWSER" -eq 1 ]; then
+            open_browser "$URL"
+        fi
         exit 0
     fi
     rm -f "$PID_FILE"
 fi
 
-HOST="$("$PYTHON_BIN" -c "import json; print(json.load(open('${DIR}/config.json')).get('host','127.0.0.1'))")"
-PORT="$("$PYTHON_BIN" -c "import json; print(json.load(open('${DIR}/config.json')).get('port',8080))")"
-
-if [ "${1:-}" = "--bg" ]; then
-    nohup "$PYTHON_BIN" "${DIR}/server.py" > "$LOG_FILE" 2>&1 &
+if [ "$BG" -eq 1 ]; then
+    nohup "$PYTHON_BIN" "${DIR}/server.py" </dev/null >"$LOG_FILE" 2>&1 &
     echo $! > "$PID_FILE"
+    wait_ready
     echo "[+] APK Fleet Manager started in background (PID $(cat "$PID_FILE"))."
-    echo "[+] Web UI: http://${HOST}:${PORT}"
+    echo "[+] Web UI: ${URL}"
     echo "[+] Logs:   ${LOG_FILE}"
+    if [ "$OPEN_BROWSER" -eq 1 ]; then
+        echo "[*] Opening default browser: ${URL}"
+        open_browser "$URL"
+    fi
 else
-    echo "[+] Starting APK Fleet Manager at http://${HOST}:${PORT}"
+    echo "[+] Starting APK Fleet Manager at ${URL}"
     echo "[+] Press Ctrl+C to stop."
+    if [ "$OPEN_BROWSER" -eq 1 ]; then
+        ( wait_ready && open_browser "$URL" ) </dev/null >/dev/null 2>&1 &
+    fi
     exec "$PYTHON_BIN" "${DIR}/server.py"
 fi
 EOF
@@ -176,3 +238,11 @@ echo "    Start UI  : ${INSTALL_DIR}/start.sh"
 echo "    Start BG  : ${INSTALL_DIR}/start.sh --bg"
 echo "    Stop BG   : ${INSTALL_DIR}/stop.sh"
 echo "    Web URL   : http://127.0.0.1:8080"
+
+AUTO_START="${AUTO_START:-1}"
+if [ "$AUTO_START" = "1" ]; then
+    echo ""
+    echo "[*] Restarting server and opening default browser..."
+    "${INSTALL_DIR}/stop.sh" >/dev/null 2>&1 || true
+    "${INSTALL_DIR}/start.sh" --bg
+fi
