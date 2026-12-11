@@ -296,6 +296,13 @@ def fetch_remote_zip_index(zip_url: str, timeout: int = 15) -> Dict[str, Any]:
 
     manifest_json = None
     m_entry = entries.get("manifest.json")
+    if m_entry is None:
+        sub_manifests = [
+            k for k in entries.keys()
+            if k.endswith("/manifest.json") and not k.startswith("__MACOSX/") and k.count("/") == 1
+        ]
+        if len(sub_manifests) == 1:
+            m_entry = entries.get(sub_manifests[0])
     if m_entry and m_entry["comp_size"] <= 4 * 1024 * 1024:
         m_off = m_entry["offset"]
         m_comp = m_entry["comp_size"]
@@ -455,6 +462,7 @@ class FleetManager:
                 "dry_run": self.dry_run,
                 "root": bool(shutil.which("su")),
                 "last_error": self.last_error,
+                "logs": list(self.logs[-10:]),
             }
 
     def get_config(self) -> Dict[str, Any]:
@@ -1073,6 +1081,16 @@ class FleetManager:
                     [k for k in idx["entries"].keys() if k.lower().endswith(".apk") and "/" not in k],
                     key=natural_sort_key,
                 )
+                if not apk_names:
+                    apk_names = sorted(
+                        [
+                            k for k in idx["entries"].keys()
+                            if k.lower().endswith(".apk")
+                            and not k.startswith("__MACOSX/")
+                            and ".." not in k.split("/")
+                        ],
+                        key=lambda k: natural_sort_key(k.rsplit("/", 1)[-1]),
+                    )
                 manifest_obj = {
                     "branch": branch,
                     "label": branch,
@@ -1178,7 +1196,15 @@ class FleetManager:
         if not apk_path.exists():
             if not ridx_cache:
                 raise ValueError(f"APK file missing and no remote_index.json: {apk_path}")
-            entry = ridx_cache.get("entries", {}).get(apk_name)
+            entries_map = ridx_cache.get("entries", {})
+            entry = entries_map.get(apk_name)
+            if not entry:
+                matches = [
+                    v for k, v in entries_map.items()
+                    if not k.startswith("__MACOSX/") and (k == apk_name or k.rsplit("/", 1)[-1] == apk_name)
+                ]
+                if len(matches) == 1:
+                    entry = matches[0]
             if not entry:
                 raise ValueError(f"{apk_name} not found in remote_index.json for branch '{branch}'.")
             zip_url = str(ridx_cache.get("zip_url") or f"https://github.com/{self._github_repo()}/releases/download/{self._release_tag()}/{branch}.zip")
@@ -1345,13 +1371,25 @@ class FleetManager:
         if slot_errors:
             raise RuntimeError("Hoàn tất một phần — lỗi: " + " | ".join(slot_errors))
 
+    def _ensure_active_branch_indexed(self) -> None:
+        branch = self._active_branch()
+        if not branch:
+            branches = self.get_branches()
+            if branches:
+                branch = branches[0]["id"]
+                self._set_active_branch(branch)
+        if branch and not self._branch_manifest(branch):
+            self._action_switch(branch)
+
     def _action_install_one(self, slot_id: int) -> None:
+        self._ensure_active_branch_indexed()
         slot = self._find_slot(slot_id)
         self.set_progress(True, 35, f"INSTALLING SLOT #{slot_id}")
         self._install_slot(slot)
         self.set_progress(True, 100, f"INSTALLED SLOT #{slot_id}")
 
     def _action_install_range(self, from_slot: int, to_slot: int, raw_value: Any = None) -> None:
+        self._ensure_active_branch_indexed()
         if (from_slot <= 0 or to_slot <= 0) and raw_value is not None:
             m = re.match(r"^\s*(\d+)\s*[-:]\s*(\d+)\s*$", str(raw_value))
             if m:
@@ -1367,6 +1405,7 @@ class FleetManager:
         self.add_log(f"Range deploy #{lo}->#{hi} completed ({len(targets)} slot(s)).")
 
     def _action_install_more(self, qty: int) -> None:
+        self._ensure_active_branch_indexed()
         if qty < 1:
             raise ValueError("Quantity must be at least 1.")
         targets = [s for s in self.get_clones() if not s["installed"] and s.get("apk")][:qty]

@@ -322,6 +322,19 @@
             background: linear-gradient(90deg, var(--accent-primary), var(--accent-cyan));
             transition: width 0.25s ease;
         }
+        .error-banner {
+            display: none; align-items: flex-start; justify-content: space-between; gap: 10px;
+            padding: 10px 12px; border-radius: var(--radius-sm);
+            background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45);
+            color: #fca5a5; font-size: 12px; font-weight: 600; line-height: 1.45;
+            word-break: break-word;
+        }
+        .error-banner-text { flex: 1; }
+        .error-banner-close {
+            background: transparent; border: none; color: inherit; cursor: pointer;
+            font-size: 14px; font-weight: 800; line-height: 1; padding: 2px 4px; opacity: 0.85;
+        }
+        .error-banner-close:hover { opacity: 1; }
 
         .actions-flow {
             display: grid;
@@ -724,6 +737,11 @@
                 <div class="progress-bar-fill" id="progressBar"></div>
             </div>
 
+            <div class="error-banner" id="errorBanner" role="alert">
+                <div class="error-banner-text" id="errorBannerText"></div>
+                <button class="error-banner-close" onclick="dismissErrorBanner()" title="Đóng thông báo lỗi">&#10005;</button>
+            </div>
+
             <div class="actions-flow">
                 <div class="action-box">
                     <div class="action-box-info">
@@ -850,6 +868,7 @@
         let pollingTimer = null;
         let currentFilter = 'all';
         let pendingConfirmAction = null;
+        let dismissedErrorMsg = '';
 
         function escapeHtml(str) {
             return String(str)
@@ -928,11 +947,38 @@
             };
             toast.innerHTML = `<div class="toast-icon">${icons[type] || icons.info}</div><div>${escapeHtml(text)}</div>`;
             shelf.appendChild(toast);
+            const hideDelay = type === 'error' ? 8000 : 3000;
             setTimeout(() => {
                 toast.style.opacity = '0';
                 toast.style.transition = 'opacity 0.25s ease';
                 setTimeout(() => toast.remove(), 250);
-            }, 3000);
+            }, hideDelay);
+        }
+
+        function updateErrorBanner(errMsg) {
+            const banner = document.getElementById('errorBanner');
+            const textEl = document.getElementById('errorBannerText');
+            if (!banner || !textEl) return;
+            const msg = String(errMsg || '').trim();
+            if (!msg) {
+                dismissedErrorMsg = '';
+                banner.style.display = 'none';
+                textEl.innerText = '';
+                return;
+            }
+            if (msg === dismissedErrorMsg) {
+                return;
+            }
+            textEl.innerText = 'LỖI: ' + msg;
+            banner.style.display = 'flex';
+        }
+
+        function dismissErrorBanner() {
+            const textEl = document.getElementById('errorBannerText');
+            const cur = textEl ? textEl.innerText.replace(/^LỖI:\s*/, '') : '';
+            dismissedErrorMsg = cur;
+            const banner = document.getElementById('errorBanner');
+            if (banner) banner.style.display = 'none';
         }
 
         function copyPkg(pkg) {
@@ -1027,6 +1073,9 @@
                 currentActiveBranch = data.branch || '';
 
                 updateUIState(data.working, data.progress, data.status, data.branch, data);
+                if (!data.working) {
+                    updateErrorBanner(data.last_error || '');
+                }
 
                 if ((wasWorking && !data.working) || (prevBranch && data.branch && prevBranch !== data.branch)) {
                     await fetchClones();
@@ -1209,6 +1258,8 @@
         async function triggerAction(type, val, extra = {}) {
             if (isWorking) return;
             try {
+                dismissedErrorMsg = '';
+                updateErrorBanner('');
                 updateUIState(true, 5, `ĐANG CHẠY: ${type.toUpperCase()}`, currentActiveBranch, null);
                 scheduleNextPoll();
 
