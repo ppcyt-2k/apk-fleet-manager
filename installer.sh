@@ -21,27 +21,85 @@ if ! [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
     exit 1
 fi
 
-echo "[*] Installing dependencies (python, curl)..."
-if command -v pkg >/dev/null 2>&1; then
-    pkg update -y
-    pkg install -y python curl
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+NEED_PYTHON=0
+SSL_BROKEN=0
+
+if [ -z "$PYTHON_BIN" ]; then
+    NEED_PYTHON=1
+else
+    if ! "$PYTHON_BIN" -c "import ssl, urllib.request" >/dev/null 2>&1; then
+        SSL_BROKEN=1
+    fi
 fi
 
-if ! command -v python3 >/dev/null 2>&1 && ! command -v python >/dev/null 2>&1; then
+if command -v curl >/dev/null 2>&1; then
+    if ! curl --version >/dev/null 2>&1; then
+        SSL_BROKEN=1
+    fi
+fi
+
+if [ "$NEED_PYTHON" -eq 1 ] || [ "$SSL_BROKEN" -eq 1 ]; then
+    echo "[*] Preparing runtime dependencies (python, openssl, ca-certificates)..."
+    if command -v pkg >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive pkg update -y || true
+        PKGS="openssl ca-certificates"
+        if [ "$NEED_PYTHON" -eq 1 ]; then
+            PKGS="python $PKGS"
+        fi
+        # shellcheck disable=SC2086
+        DEBIAN_FRONTEND=noninteractive pkg install -y -o Dpkg::Options::="--force-confold" $PKGS
+    fi
+fi
+
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+if [ -z "$PYTHON_BIN" ]; then
     echo "ERROR: python3 is required but not installed." >&2
     exit 1
 fi
 
-PYTHON_BIN="$(command -v python3 || command -v python)"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
-
 mkdir -p "$INSTALL_DIR"
 
 echo "[*] Downloading APK Fleet Manager files from ${REPO}@${BRANCH}..."
-for file in server.py openUI.html config.json branches.data; do
-    echo "    -> $file"
-    curl -fsSL --retry 3 --retry-delay 2 "${RAW_BASE}/${file}" -o "${INSTALL_DIR}/${file}"
-done
+"$PYTHON_BIN" - "$RAW_BASE" "$INSTALL_DIR" <<'PYEOF'
+import os
+import sys
+import time
+import urllib.request
+
+raw_base = sys.argv[1].rstrip("/")
+install_dir = sys.argv[2]
+files = ["server.py", "openUI.html", "config.json", "branches.data"]
+
+for fname in files:
+    print(f"    -> {fname}")
+    url = f"{raw_base}/{fname}"
+    dest = os.path.join(install_dir, fname)
+    tmp = dest + ".tmp"
+    last_err = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-installer/1.1"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = resp.read()
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, dest)
+            last_err = None
+            break
+        except Exception as exc:
+            last_err = exc
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            if attempt < 2:
+                time.sleep(2)
+    if last_err is not None:
+        raise last_err
+PYEOF
 
 echo "[*] Configuring github_repo=${REPO} in config.json..."
 "$PYTHON_BIN" - "${INSTALL_DIR}/config.json" "$REPO" <<'PYEOF'
