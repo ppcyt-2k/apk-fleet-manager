@@ -214,19 +214,29 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PID_FILE="${DIR}/server.pid"
 
-if [ ! -f "$PID_FILE" ]; then
+if [ -f "$PID_FILE" ]; then
+    PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+        kill "$PID" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8; do
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 0.25
+        done
+        if kill -0 "$PID" 2>/dev/null; then
+            kill -9 "$PID" 2>/dev/null || true
+        fi
+        echo "[+] Stopped APK Fleet Manager (PID $PID)."
+    else
+        echo "[!] Process not running."
+    fi
+    rm -f "$PID_FILE"
+else
     echo "[!] No PID file found (${PID_FILE})."
-    exit 0
 fi
 
-PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-    kill "$PID"
-    echo "[+] Stopped APK Fleet Manager (PID $PID)."
-else
-    echo "[!] Process not running."
+if command -v pkill >/dev/null 2>&1; then
+    pkill -f "apk-fleet-manager/server.py" 2>/dev/null || true
 fi
-rm -f "$PID_FILE"
 EOF
 
 chmod +x "${INSTALL_DIR}/start.sh" "${INSTALL_DIR}/stop.sh"

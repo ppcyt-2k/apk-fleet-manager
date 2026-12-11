@@ -163,6 +163,10 @@ class RangeUnsupportedError(Exception):
     """Raised when the remote server does not support HTTP Range requests."""
 
 
+class _SlowStreamError(Exception):
+    """Raised when a chunk stream is too slow or stalled and should be reset."""
+
+
 _CONTENT_RANGE_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
 
 
@@ -870,9 +874,10 @@ class FleetManager:
         dest_path: Path,
         expected_sha256: str,
         slot_id: int = 0,
-        threads: int = 8,
+        threads: int = 5,
         on_bytes: Optional[Any] = None,
         resolved_url_hint: str = "",
+        fallback_url: str = "",
     ) -> None:
         try:
             self._download_remote_zip_entry_once(
@@ -885,6 +890,7 @@ class FleetManager:
                 threads=threads,
                 on_bytes=on_bytes,
                 resolved_url_hint=resolved_url_hint,
+                fallback_url=fallback_url,
             )
         except ValueError:
             if threads > 1:
@@ -899,6 +905,7 @@ class FleetManager:
                     threads=1,
                     on_bytes=on_bytes,
                     resolved_url_hint=resolved_url_hint,
+                    fallback_url=fallback_url,
                 )
             else:
                 raise
@@ -911,9 +918,10 @@ class FleetManager:
         dest_path: Path,
         expected_sha256: str,
         slot_id: int = 0,
-        threads: int = 8,
+        threads: int = 5,
         on_bytes: Optional[Any] = None,
         resolved_url_hint: str = "",
+        fallback_url: str = "",
     ) -> None:
         method = int(entry.get("method", 0))
         if method not in (0, 8):
@@ -943,12 +951,17 @@ class FleetManager:
         raw_part.unlink(missing_ok=True)
 
         url_lock = threading.Lock()
-        active_url = [resolved_url]
+        primary_url = [resolved_url]
+        direct_url_state = [""]
         prog_lock = threading.Lock()
         downloaded = [0]
         speed_window: deque = deque()
         last_emit = [time.monotonic()]
         start_t = time.monotonic()
+
+        CHUNK_BYTES = 4 * 1024 * 1024
+        READ_SIZE = 32768
+        CHUNK_TIMEOUT = 8
 
         try:
             if comp_size == 0:
@@ -957,44 +970,83 @@ class FleetManager:
                 with raw_part.open("wb") as f:
                     f.truncate(comp_size)
 
-                num_threads = 1 if comp_size < 4 * 1024 * 1024 else max(1, min(threads, 8))
-                chunk_size = (comp_size + num_threads - 1) // num_threads
-                slices: List[Tuple[int, int]] = []
-                for t in range(num_threads):
-                    rel_start = t * chunk_size
-                    if rel_start >= comp_size:
-                        break
-                    rel_end = min(comp_size - 1, (t + 1) * chunk_size - 1)
-                    slices.append((rel_start, rel_end - rel_start + 1))
+                chunks: List[Tuple[int, int]] = []
+                pos = 0
+                while pos < comp_size:
+                    sz = min(CHUNK_BYTES, comp_size - pos)
+                    chunks.append((pos, sz))
+                    pos += sz
 
+                chunk_q: queue.Queue = queue.Queue()
+                for item in chunks:
+                    chunk_q.put(item)
+
+                num_workers = 1 if len(chunks) <= 1 else max(1, min(threads, 5, len(chunks)))
                 use_pwrite = hasattr(os, "pwrite")
+                abort_event = threading.Event()
 
-                def refresh_active_url() -> str:
-                    new_url, _ = _resolve_range_target(zip_url, timeout=15)
+                def refresh_route_url(use_fallback: bool) -> str:
+                    target = fallback_url if (use_fallback and fallback_url) else zip_url
+                    new_url, _ = _resolve_range_target(target, timeout=10)
                     with url_lock:
-                        active_url[0] = new_url
+                        if use_fallback and fallback_url:
+                            direct_url_state[0] = new_url
+                        else:
+                            primary_url[0] = new_url
                     return new_url
 
-                def fetch_slice(rel_start: int, expected_len: int) -> None:
+                def get_route_url(use_fallback: bool) -> str:
+                    if use_fallback and fallback_url:
+                        with url_lock:
+                            cached = direct_url_state[0]
+                        if cached:
+                            return cached
+                        return refresh_route_url(True)
+                    with url_lock:
+                        return primary_url[0]
+
+                def record_bytes(buf: bytes) -> int:
+                    n = len(buf)
+                    if on_bytes is not None:
+                        on_bytes(n)
+                    else:
+                        with prog_lock:
+                            downloaded[0] += n
+                            now = time.monotonic()
+                            speed_window.append((now, n))
+                            if now - last_emit[0] >= 0.25:
+                                last_emit[0] = now
+                                speed = _calc_rolling_speed(speed_window, now, start_t)
+                                pct = 10 + int((downloaded[0] / comp_size) * 65)
+                                mb_d = downloaded[0] // (1024 * 1024)
+                                mb_t = max(1, comp_size // (1024 * 1024))
+                                self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
+                    return n
+
+                def fetch_chunk(rel_start: int, expected_len: int) -> None:
                     done = 0
+                    slow_resets = 0
                     last_err: Optional[Exception] = None
-                    for attempt in range(8):
+                    max_attempts = 10
+                    for attempt in range(max_attempts):
                         if done >= expected_len:
                             return
+                        if abort_event.is_set():
+                            raise RuntimeError("Aborted")
+                        use_fallback = bool(fallback_url) and (attempt in (2, 4, 6, 8))
                         r_start = data_start + rel_start + done
                         r_end = data_start + rel_start + expected_len - 1
                         try:
-                            with url_lock:
-                                cur_url = active_url[0]
+                            cur_url = get_route_url(use_fallback)
                             try:
-                                resp = _open_range(cur_url, r_start, r_end, timeout=15)
+                                resp = _open_range(cur_url, r_start, r_end, timeout=CHUNK_TIMEOUT)
                             except urllib.error.HTTPError as he:
                                 if he.code in (403, 410, 429, 500, 502, 503, 504):
                                     he.close()
                                     if he.code == 429:
                                         time.sleep(min(2.0, 0.5 * (attempt + 1)))
-                                    new_url = refresh_active_url()
-                                    resp = _open_range(new_url, r_start, r_end, timeout=15)
+                                    new_url = refresh_route_url(use_fallback)
+                                    resp = _open_range(new_url, r_start, r_end, timeout=CHUNK_TIMEOUT)
                                 else:
                                     raise
                             with resp:
@@ -1005,67 +1057,91 @@ class FleetManager:
                                     raise RuntimeError(f"HTTP {code} downloading Range")
                                 _verify_content_range(resp.headers, r_start, r_end)
 
-                                def record_bytes(buf: bytes) -> int:
-                                    n = len(buf)
-                                    if on_bytes is not None:
-                                        on_bytes(n)
-                                    else:
-                                        with prog_lock:
-                                            downloaded[0] += n
-                                            now = time.monotonic()
-                                            speed_window.append((now, n))
-                                            if now - last_emit[0] >= 0.25:
-                                                last_emit[0] = now
-                                                speed = _calc_rolling_speed(speed_window, now, start_t)
-                                                pct = 10 + int((downloaded[0] / comp_size) * 65)
-                                                mb_d = downloaded[0] // (1024 * 1024)
-                                                mb_t = max(1, comp_size // (1024 * 1024))
-                                                self.set_progress(True, pct, f"ĐANG TẢI SLOT #{slot_id} ({mb_d}/{mb_t} MB • {speed:.1f} MB/s)")
-                                    return n
+                                def stream_into(write_fn: Any) -> None:
+                                    nonlocal done, slow_resets
+                                    attempt_start = time.monotonic()
+                                    attempt_bytes = 0
+                                    read1_fn = getattr(resp, "read1", None)
+                                    while done < expected_len:
+                                        if abort_event.is_set():
+                                            raise RuntimeError("Aborted")
+                                        want = min(READ_SIZE, expected_len - done)
+                                        buf = read1_fn(want) if read1_fn is not None else resp.read(want)
+                                        if not buf:
+                                            break
+                                        write_fn(rel_start + done, buf)
+                                        n = record_bytes(buf)
+                                        done += n
+                                        attempt_bytes += n
+                                        elapsed = time.monotonic() - attempt_start
+                                        remaining = expected_len - done
+                                        min_bps = (96 * 1024) if slow_resets < 2 else (20 * 1024)
+                                        if remaining > 65536 and (
+                                            (elapsed >= 5.0 and (attempt_bytes / elapsed) < min_bps)
+                                            or (slow_resets < 2 and elapsed >= 22.0)
+                                        ):
+                                            slow_resets += 1
+                                            raise _SlowStreamError(
+                                                f"Slow stream ({attempt_bytes / max(0.1, elapsed) / 1024:.0f} KB/s over {elapsed:.1f}s), resetting connection"
+                                            )
 
                                 if use_pwrite:
                                     fd = os.open(str(raw_part), os.O_RDWR)
                                     try:
-                                        while done < expected_len:
-                                            buf = resp.read(min(262144, expected_len - done))
-                                            if not buf:
-                                                break
+                                        def write_at(off: int, data: bytes) -> None:
                                             written = 0
-                                            while written < len(buf):
-                                                w = os.pwrite(fd, buf[written:], rel_start + done + written)
+                                            while written < len(data):
+                                                w = os.pwrite(fd, data[written:], off + written)
                                                 if w <= 0:
                                                     raise OSError("os.pwrite wrote 0 bytes")
                                                 written += w
-                                            done += record_bytes(buf)
+
+                                        stream_into(write_at)
                                     finally:
                                         os.close(fd)
                                 else:
                                     with raw_part.open("r+b") as wf:
                                         wf.seek(rel_start + done)
-                                        while done < expected_len:
-                                            buf = resp.read(min(262144, expected_len - done))
-                                            if not buf:
-                                                break
-                                            wf.write(buf)
-                                            done += record_bytes(buf)
+
+                                        def write_seq(_off: int, data: bytes) -> None:
+                                            wf.write(data)
+
+                                        stream_into(write_seq)
                             if done == expected_len:
                                 return
                             last_err = EOFError(f"Short chunk {done}/{expected_len}")
                         except RangeUnsupportedError:
                             raise
+                        except _SlowStreamError as exc:
+                            last_err = exc
+                            if attempt < max_attempts - 1:
+                                time.sleep(0.15)
+                            continue
                         except Exception as exc:
                             last_err = exc
-                            if attempt >= 2:
+                            if attempt >= 1:
                                 try:
-                                    refresh_active_url()
+                                    refresh_route_url(use_fallback)
                                 except Exception:
                                     pass
-                        if attempt < 7:
-                            time.sleep(min(2.0, 0.35 * (attempt + 1)))
-                    raise last_err or RuntimeError("Failed Range slice download")
+                        if attempt < max_attempts - 1:
+                            time.sleep(min(1.5, 0.25 * (attempt + 1)))
+                    raise last_err or RuntimeError("Failed Range chunk download")
 
-                with concurrent.futures.ThreadPoolExecutor(max_workers=len(slices)) as pool:
-                    futs = [pool.submit(fetch_slice, rs, el) for rs, el in slices]
+                def worker_loop() -> None:
+                    while not abort_event.is_set():
+                        try:
+                            rs, el = chunk_q.get_nowait()
+                        except queue.Empty:
+                            return
+                        try:
+                            fetch_chunk(rs, el)
+                        except Exception:
+                            abort_event.set()
+                            raise
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as pool:
+                    futs = [pool.submit(worker_loop) for _ in range(num_workers)]
                     for fut in concurrent.futures.as_completed(futs):
                         fut.result()
 
@@ -1287,6 +1363,7 @@ class FleetManager:
             else:
                 zip_url = str(ridx_cache.get("zip_url") or direct_url)
             self.add_log(f"Downloading {apk_name} on-demand ({threads} threads)...")
+            fallback_arg = direct_url if zip_url != direct_url else ""
             try:
                 self._download_remote_zip_entry(
                     zip_url=zip_url,
@@ -1298,6 +1375,7 @@ class FleetManager:
                     threads=threads,
                     on_bytes=on_bytes,
                     resolved_url_hint=resolved_url_hint,
+                    fallback_url=fallback_arg,
                 )
             except Exception as dl_err:
                 if zip_url == direct_url:
@@ -1360,7 +1438,7 @@ class FleetManager:
         self.add_log(f"Slot #{slot['id']} ({pkg}) installed successfully.")
 
     def _install_slot(self, slot: Dict[str, Any]) -> None:
-        apk_path = self._resolve_slot_apk(slot, threads=8, on_bytes=None)
+        apk_path = self._resolve_slot_apk(slot, threads=5, on_bytes=None)
         self._install_slot_file(slot, apk_path)
 
     def _deploy_slots_parallel(self, targets: List[Dict[str, Any]], label_prefix: str) -> None:
@@ -1369,8 +1447,8 @@ class FleetManager:
             return
 
         total_count = len(targets)
-        max_parallel_files = min(2, total_count)
-        per_file_threads = 4 if max_parallel_files >= 2 else 8
+        max_parallel_files = 1
+        per_file_threads = 5
         total_bytes = sum(int(s.get("expected_size", 0) or 0) for s in targets if not s.get("downloaded"))
 
         shared_resolved_url = ""
@@ -1389,7 +1467,7 @@ class FleetManager:
                     except ValueError:
                         pass
             try:
-                shared_resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
+                shared_resolved_url, _ = _resolve_range_target(zip_url, timeout=10)
             except Exception:
                 shared_resolved_url = ""
 
@@ -1421,7 +1499,7 @@ class FleetManager:
                     dl_part = (downloaded_bytes[0] / total_bytes) if total_bytes > 0 else (dl_cnt / total_count)
                     pct = 8 + int(min(1.0, dl_part) * 72) + int((inst_cnt / total_count) * 15)
                     size_txt = f"{mb_d}/{mb_t} MB" if mb_t > 0 else f"{mb_d} MB"
-                    msg = f"TẢI SONG SONG {max(1, act_cnt)} FILE ({size_txt} • {speed:.1f} MB/s) | CÀI {inst_cnt}/{total_count}"
+                    msg = f"TẢI ĐA LUỒNG {per_file_threads}x ({size_txt} • {speed:.1f} MB/s) | CÀI {inst_cnt}/{total_count}"
                 else:
                     pct = 80 + int((inst_cnt / total_count) * 18)
                     msg = f"{label_prefix} {inst_cnt}/{total_count}"
