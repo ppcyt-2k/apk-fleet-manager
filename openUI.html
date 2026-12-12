@@ -868,15 +868,16 @@
                 <div class="action-box">
                     <div class="action-box-info">
                         <h3>Google Play Services &amp; Google Play</h3>
-                        <p>Tắt dịch vụ Google chạy ngầm để nhẹ RAM/CPU trên Ugphone hoặc bật lại khi cần.</p>
+                        <p>Tắt dịch vụ Google chạy ngầm và tự động bật Không làm phiền (DND) để chặn thông báo.</p>
                     </div>
                     <div class="setup-steps-grid">
                         <div class="sys-status-list">
                             <span class="sys-pill" id="pillGms"><span class="sys-dot"></span> Play Services: ...</span>
                             <span class="sys-pill" id="pillVending"><span class="sys-dot"></span> Google Play: ...</span>
+                            <span class="sys-pill" id="pillDnd"><span class="sys-dot"></span> Không làm phiền: ...</span>
                         </div>
                         <div class="action-controls-row">
-                            <button class="btn-ui btn-rose" style="flex:1;" onclick="disableGooglePlay()" id="btnDisableGp">TẮT GOOGLE PLAY &amp; SERVICES</button>
+                            <button class="btn-ui btn-rose" style="flex:1;" onclick="disableGooglePlay()" id="btnDisableGp">TẮT GG PLAY + BẬT KLP</button>
                             <button class="btn-ui btn-secondary" onclick="enableGooglePlay()" id="btnEnableGp">BẬT LẠI</button>
                         </div>
                     </div>
@@ -1220,6 +1221,13 @@
                 const gp = data.google_play || {};
                 setPillState('pillGms', 'Play Services', gp.gms);
                 setPillState('pillVending', 'Google Play', gp.vending);
+                const pillDnd = document.getElementById('pillDnd');
+                if (pillDnd) {
+                    const dndOn = Boolean(data.dnd && data.dnd.enabled);
+                    pillDnd.innerHTML = dndOn
+                        ? '<span class="sys-dot on"></span> Không làm phiền: ĐANG BẬT'
+                        : '<span class="sys-dot off"></span> Không làm phiền: ĐANG TẮT';
+                }
             } catch (e) {}
         }
 

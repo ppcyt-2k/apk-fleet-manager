@@ -445,6 +445,7 @@ class FleetManager:
         self.sim_physical_density = 320
         self.sim_override_density: Optional[int] = None
         self.sim_disabled_pkgs: Set[str] = set()
+        self.sim_dnd: bool = False
 
         self.working = False
         self.progress = 0
@@ -669,6 +670,24 @@ class FleetManager:
             "smallest_width_dp": sw_dp,
         }
 
+    def _read_dnd_enabled(self) -> bool:
+        if self.dry_run:
+            return self.sim_dnd
+        rc, out, _ = self.run_android_cmd(["settings", "get", "global", "zen_mode"])
+        return rc == 0 and out.strip() in ("1", "2", "3")
+
+    def _set_dnd(self, enabled: bool) -> None:
+        if self.dry_run:
+            self.sim_dnd = enabled
+            return
+        mode_arg = "on" if enabled else "off"
+        rc, out, err = self.run_android_cmd(["cmd", "notification", "set_dnd", mode_arg])
+        if rc != 0:
+            zen_val = "1" if enabled else "0"
+            rc2, out2, err2 = self.run_android_cmd(["settings", "put", "global", "zen_mode", zen_val])
+            if rc2 != 0:
+                raise RuntimeError(f"Failed setting Do Not Disturb ({mode_arg}): {err2 or out2 or err or out}")
+
     def get_system_info(self) -> Dict[str, Any]:
         display = self._read_display_metrics()
         if self.dry_run:
@@ -701,6 +720,7 @@ class FleetManager:
         return {
             "display": display,
             "google_play": gp,
+            "dnd": {"enabled": self._read_dnd_enabled()},
             "root": bool(shutil.which("su")),
             "dry_run": self.dry_run,
         }
@@ -1858,31 +1878,38 @@ class FleetManager:
                     self.sim_disabled_pkgs.add(pkg)
                 else:
                     self.sim_disabled_pkgs.discard(pkg)
-            self.add_log(f"[DRY-RUN] {'Disabled' if disable else 'Enabled'} Google Play Services & Play Store.")
+            self._set_dnd(disable)
+            self.add_log(
+                f"[DRY-RUN] {'Disabled' if disable else 'Enabled'} Google Play Services & Play Store "
+                f"(Do Not Disturb {'ON' if disable else 'OFF'})."
+            )
             return
 
         installed = self._list_packages_by_flag("-e") | self._list_packages_by_flag("-d")
         targets = [p for p in GOOGLE_PLAY_PKGS if p in installed]
         if not targets:
             self.add_log("Google Play Services / Google Play Store not found on this device.")
-            return
+        else:
+            for idx, pkg in enumerate(targets):
+                self.set_progress(True, 45 + idx * 20, f"ĐANG {verb} {pkg}...")
+                if disable:
+                    rc, out, err = self.run_android_cmd(["pm", "disable-user", "--user", "0", pkg])
+                    if rc != 0:
+                        rc, out, err = self.run_android_cmd(["pm", "disable", pkg])
+                    if rc != 0:
+                        raise RuntimeError(f"Failed disabling {pkg}: {err or out}")
+                    self.run_android_cmd(["am", "force-stop", pkg])
+                else:
+                    rc, out, err = self.run_android_cmd(["pm", "enable", "--user", "0", pkg])
+                    if rc != 0:
+                        rc, out, err = self.run_android_cmd(["pm", "enable", pkg])
+                    if rc != 0:
+                        raise RuntimeError(f"Failed enabling {pkg}: {err or out}")
+            self.add_log(f"{'Disabled' if disable else 'Enabled'} Google packages: {', '.join(targets)}.")
 
-        for idx, pkg in enumerate(targets):
-            self.set_progress(True, 45 + idx * 25, f"ĐANG {verb} {pkg}...")
-            if disable:
-                rc, out, err = self.run_android_cmd(["pm", "disable-user", "--user", "0", pkg])
-                if rc != 0:
-                    rc, out, err = self.run_android_cmd(["pm", "disable", pkg])
-                if rc != 0:
-                    raise RuntimeError(f"Failed disabling {pkg}: {err or out}")
-                self.run_android_cmd(["am", "force-stop", pkg])
-            else:
-                rc, out, err = self.run_android_cmd(["pm", "enable", "--user", "0", pkg])
-                if rc != 0:
-                    rc, out, err = self.run_android_cmd(["pm", "enable", pkg])
-                if rc != 0:
-                    raise RuntimeError(f"Failed enabling {pkg}: {err or out}")
-        self.add_log(f"{'Disabled' if disable else 'Enabled'} Google packages: {', '.join(targets)}.")
+        self.set_progress(True, 90, "ĐANG BẬT KHÔNG LÀM PHIỀN..." if disable else "ĐANG TẮT KHÔNG LÀM PHIỀN...")
+        self._set_dnd(disable)
+        self.add_log(f"{'Enabled' if disable else 'Disabled'} Do Not Disturb.")
 
 
 MANAGER = FleetManager()
