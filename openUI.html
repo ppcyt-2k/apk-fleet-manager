@@ -412,6 +412,28 @@
         .btn-cyan:hover:not(:disabled) { background: var(--btn-cyan-hover); }
         .btn-primary { background: var(--btn-primary-bg); }
         .btn-primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
+        .btn-rose { background: var(--accent-rose); }
+        .btn-rose:hover:not(:disabled) { filter: brightness(0.92); }
+
+        .system-tweaks-grid {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px;
+        }
+        .sw-input {
+            width: 84px; height: 36px; border: 1px solid var(--border-card);
+            border-radius: var(--radius-sm); background: var(--bg-surface);
+            color: var(--text-title); text-align: center;
+            font-family: var(--font-mono); font-size: 13px; font-weight: 700; outline: none;
+        }
+        .sys-status-list { display: flex; flex-wrap: wrap; gap: 8px; }
+        .sys-pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 5px 10px; border-radius: var(--radius-sm);
+            background: var(--bg-surface); border: 1px solid var(--border-card);
+            font-size: 11px; font-weight: 700; color: var(--text-heading);
+        }
+        .sys-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+        .sys-dot.on { background: var(--accent-emerald); }
+        .sys-dot.off { background: var(--accent-rose); }
 
         .stepper-group {
             display: inline-flex; align-items: center;
@@ -614,6 +636,7 @@
         @media (max-width: 960px) {
             .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .actions-flow { grid-template-columns: 1fr; }
+            .system-tweaks-grid { grid-template-columns: 1fr; }
         }
         @media (max-width: 600px) {
             .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -813,6 +836,52 @@
                     </div>
                 </div>
             </div>
+
+            <div class="system-tweaks-grid">
+                <div class="action-box">
+                    <div class="action-box-info">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                            <h3>Chỉnh Độ Rộng Nhỏ Nhất (dp)</h3>
+                            <span class="range-summary" id="swCurrentBadge">Đang đọc...</span>
+                        </div>
+                        <p>Chỉnh trực tiếp Smallest Width (dp) bằng Root giống trong Tùy chọn nhà phát triển.</p>
+                    </div>
+                    <div class="setup-steps-grid">
+                        <div class="range-row">
+                            <input type="number" id="smallestWidthInput" class="sw-input" min="240" max="1600" value="360" oninput="swUserEdited=true">
+                            <div class="qty-presets">
+                                <button type="button" class="qty-chip" onclick="setSmallestWidthPreset(360)">360</button>
+                                <button type="button" class="qty-chip" onclick="setSmallestWidthPreset(480)">480</button>
+                                <button type="button" class="qty-chip" onclick="setSmallestWidthPreset(600)">600</button>
+                                <button type="button" class="qty-chip" onclick="setSmallestWidthPreset(720)">720</button>
+                                <button type="button" class="qty-chip" onclick="setSmallestWidthPreset(900)">900</button>
+                                <button type="button" class="qty-chip" onclick="setSmallestWidthPreset(1000)">1000</button>
+                            </div>
+                        </div>
+                        <div class="action-controls-row">
+                            <button class="btn-ui btn-primary" style="flex:1;" onclick="applySmallestWidth()" id="btnApplySw">CHỈNH ĐỘ RỘNG</button>
+                            <button class="btn-ui btn-secondary" onclick="resetSmallestWidth()" id="btnResetSw">MẶC ĐỊNH</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="action-box">
+                    <div class="action-box-info">
+                        <h3>Google Play Services &amp; Google Play</h3>
+                        <p>Tắt dịch vụ Google chạy ngầm để nhẹ RAM/CPU trên Ugphone hoặc bật lại khi cần.</p>
+                    </div>
+                    <div class="setup-steps-grid">
+                        <div class="sys-status-list">
+                            <span class="sys-pill" id="pillGms"><span class="sys-dot"></span> Play Services: ...</span>
+                            <span class="sys-pill" id="pillVending"><span class="sys-dot"></span> Google Play: ...</span>
+                        </div>
+                        <div class="action-controls-row">
+                            <button class="btn-ui btn-rose" style="flex:1;" onclick="disableGooglePlay()" id="btnDisableGp">TẮT GOOGLE PLAY &amp; SERVICES</button>
+                            <button class="btn-ui btn-secondary" onclick="enableGooglePlay()" id="btnEnableGp">BẬT LẠI</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </section>
 
         <section class="grid-controls-row">
@@ -869,6 +938,7 @@
         let currentFilter = 'all';
         let pendingConfirmAction = null;
         let dismissedErrorMsg = '';
+        let swUserEdited = false;
 
         function escapeHtml(str) {
             return String(str)
@@ -1080,6 +1150,7 @@
                 if ((wasWorking && !data.working) || (prevBranch && data.branch && prevBranch !== data.branch)) {
                     await fetchClones();
                     await fetchBranches();
+                    await fetchSystemInfo();
                     if (data.last_error) {
                         showToast(data.last_error, 'error');
                     } else {
@@ -1111,6 +1182,75 @@
                 const data = await res.json();
                 populateBranchSelect(data.branches || [], data.active || '');
             } catch (e) {}
+        }
+
+        function setPillState(elId, label, info) {
+            const el = document.getElementById(elId);
+            if (!el) return;
+            const st = info && info.status ? info.status : 'unknown';
+            if (st === 'enabled') {
+                el.innerHTML = `<span class="sys-dot on"></span> ${escapeHtml(label)}: ĐANG BẬT`;
+            } else if (st === 'disabled') {
+                el.innerHTML = `<span class="sys-dot off"></span> ${escapeHtml(label)}: ĐÃ TẮT`;
+            } else if (st === 'not_installed') {
+                el.innerHTML = `<span class="sys-dot"></span> ${escapeHtml(label)}: KHÔNG CÓ`;
+            } else {
+                el.innerHTML = `<span class="sys-dot"></span> ${escapeHtml(label)}: ...`;
+            }
+        }
+
+        async function fetchSystemInfo() {
+            try {
+                const res = await fetch('/api/system');
+                if (!res.ok) return;
+                const data = await res.json();
+                const d = data.display || {};
+                const badge = document.getElementById('swCurrentBadge');
+                if (badge) {
+                    if (d.smallest_width_dp > 0) {
+                        badge.innerText = `Hiện tại: ${d.smallest_width_dp} dp (${d.width}×${d.height} • ${d.density} dpi)`;
+                    } else {
+                        badge.innerText = 'Chưa đọc được DPI';
+                    }
+                }
+                const swInput = document.getElementById('smallestWidthInput');
+                if (swInput && !swUserEdited && d.smallest_width_dp >= 240) {
+                    swInput.value = d.smallest_width_dp;
+                }
+                const gp = data.google_play || {};
+                setPillState('pillGms', 'Play Services', gp.gms);
+                setPillState('pillVending', 'Google Play', gp.vending);
+            } catch (e) {}
+        }
+
+        function setSmallestWidthPreset(dp) {
+            const input = document.getElementById('smallestWidthInput');
+            if (input) input.value = dp;
+            swUserEdited = true;
+        }
+
+        function applySmallestWidth() {
+            const input = document.getElementById('smallestWidthInput');
+            const dp = parseInt(input ? input.value : '360', 10);
+            if (!dp || dp < 240 || dp > 1600) {
+                showToast('Độ rộng nhỏ nhất (dp) phải từ 240 đến 1600.', 'error');
+                return;
+            }
+            swUserEdited = false;
+            triggerAction('set_smallest_width', dp);
+        }
+
+        function resetSmallestWidth() {
+            swUserEdited = false;
+            triggerAction('reset_smallest_width', 0);
+        }
+
+        function disableGooglePlay() {
+            triggerAction('disable_google_play', 0);
+        }
+
+        function enableGooglePlay() {
+            triggerAction('enable_google_play', 0);
         }
 
         function populateBranchSelect(branches, activeId) {
@@ -1282,7 +1422,7 @@
         function triggerManualRefresh() {
             const btn = document.getElementById('btnRefresh');
             btn.classList.add('spinning');
-            Promise.all([fetchStatus(), fetchClones(), fetchBranches()]).finally(() => {
+            Promise.all([fetchStatus(), fetchClones(), fetchBranches(), fetchSystemInfo()]).finally(() => {
                 setTimeout(() => btn.classList.remove('spinning'), 450);
             });
         }
@@ -1306,6 +1446,7 @@
             await fetchStatus();
             await fetchClones();
             await fetchBranches();
+            await fetchSystemInfo();
             scheduleNextPoll();
         });
     </script>

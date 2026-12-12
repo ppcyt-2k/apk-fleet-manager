@@ -36,6 +36,7 @@ TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 PKG_RE = re.compile(r"^[a-zA-Z0-9._]+$")
 MAX_LOGS = 200
 DEFAULT_TIMEOUT = 15
+GOOGLE_PLAY_PKGS = ("com.google.android.gms", "com.android.vending")
 
 
 def natural_sort_key(text: str) -> List[Any]:
@@ -440,6 +441,10 @@ class FleetManager:
         self.state = load_json_file(STATE_PATH, {"active_branch": ""})
         self.dry_run = not (bool(shutil.which("pm")) or Path("/system/bin/pm").exists())
         self.sim_installed: Set[str] = set()
+        self.sim_size = (720, 1280)
+        self.sim_physical_density = 320
+        self.sim_override_density: Optional[int] = None
+        self.sim_disabled_pkgs: Set[str] = set()
 
         self.working = False
         self.progress = 0
@@ -598,6 +603,107 @@ class FleetManager:
             if line.startswith("package:"):
                 pkgs.add(line[len("package:"):].strip())
         return pkgs
+
+    def _list_packages_by_flag(self, flag: str) -> Set[str]:
+        if self.dry_run:
+            return set()
+        rc, out, _ = self.run_android_cmd(["pm", "list", "packages", flag])
+        if rc != 0 or not out:
+            return set()
+        pkgs: Set[str] = set()
+        for line in out.splitlines():
+            line = line.strip()
+            if line.startswith("package:"):
+                pkgs.add(line[len("package:"):].strip())
+        return pkgs
+
+    def _read_display_metrics(self) -> Dict[str, Any]:
+        if self.dry_run:
+            w, h = self.sim_size
+            phys_d = self.sim_physical_density
+            ovr_d = self.sim_override_density
+            active_d = ovr_d if ovr_d else phys_d
+            min_px = min(w, h)
+            sw_dp = int(round((min_px * 160.0) / active_d)) if min_px > 0 and active_d > 0 else 0
+            return {
+                "width": w,
+                "height": h,
+                "physical_density": phys_d,
+                "override_density": ovr_d,
+                "density": active_d,
+                "smallest_width_dp": sw_dp,
+            }
+
+        w, h = 0, 0
+        rc_s, out_s, _ = self.run_android_cmd(["wm", "size"])
+        if rc_s == 0 and out_s:
+            phys_m = re.search(r"Physical size:\s*(\d+)\s*x\s*(\d+)", out_s, re.IGNORECASE)
+            ovr_m = re.search(r"Override size:\s*(\d+)\s*x\s*(\d+)", out_s, re.IGNORECASE)
+            chosen = ovr_m or phys_m or re.search(r"(\d+)\s*x\s*(\d+)", out_s)
+            if chosen:
+                w, h = int(chosen.group(1)), int(chosen.group(2))
+
+        phys_d, ovr_d = 0, None
+        rc_d, out_d, _ = self.run_android_cmd(["wm", "density"])
+        if rc_d == 0 and out_d:
+            pm_d = re.search(r"Physical density:\s*(\d+)", out_d, re.IGNORECASE)
+            om_d = re.search(r"Override density:\s*(\d+)", out_d, re.IGNORECASE)
+            if pm_d:
+                phys_d = int(pm_d.group(1))
+            if om_d:
+                ovr_d = int(om_d.group(1))
+            elif not pm_d:
+                any_d = re.search(r"(\d+)", out_d)
+                if any_d:
+                    phys_d = int(any_d.group(1))
+
+        active_d = ovr_d if ovr_d else phys_d
+        min_px = min(w, h)
+        sw_dp = int(round((min_px * 160.0) / active_d)) if min_px > 0 and active_d > 0 else 0
+        return {
+            "width": w,
+            "height": h,
+            "physical_density": phys_d,
+            "override_density": ovr_d,
+            "density": active_d,
+            "smallest_width_dp": sw_dp,
+        }
+
+    def get_system_info(self) -> Dict[str, Any]:
+        display = self._read_display_metrics()
+        if self.dry_run:
+            gp: Dict[str, Any] = {}
+            for key, pkg in (("gms", GOOGLE_PLAY_PKGS[0]), ("vending", GOOGLE_PLAY_PKGS[1])):
+                disabled = pkg in self.sim_disabled_pkgs
+                gp[key] = {
+                    "pkg": pkg,
+                    "installed": True,
+                    "enabled": not disabled,
+                    "status": "disabled" if disabled else "enabled",
+                }
+        else:
+            enabled_set = self._list_packages_by_flag("-e")
+            disabled_set = self._list_packages_by_flag("-d")
+            gp = {}
+            for key, pkg in (("gms", GOOGLE_PLAY_PKGS[0]), ("vending", GOOGLE_PLAY_PKGS[1])):
+                if pkg in disabled_set:
+                    st, inst, en = "disabled", True, False
+                elif pkg in enabled_set:
+                    st, inst, en = "enabled", True, True
+                else:
+                    st, inst, en = "not_installed", False, False
+                gp[key] = {
+                    "pkg": pkg,
+                    "installed": inst,
+                    "enabled": en,
+                    "status": st,
+                }
+        return {
+            "display": display,
+            "google_play": gp,
+            "root": bool(shutil.which("su")),
+            "dry_run": self.dry_run,
+        }
 
     def _branch_manifest(self, branch: str) -> Dict[int, Dict[str, Any]]:
         """Return mapping of slot_id -> metadata for the given cached branch."""
@@ -801,6 +907,14 @@ class FleetManager:
                 self._action_uninstall_one(int(value))
             elif action_type == "sync_desired":
                 self._action_sync_desired()
+            elif action_type == "set_smallest_width":
+                self._action_set_smallest_width(value)
+            elif action_type == "reset_smallest_width":
+                self._action_reset_smallest_width()
+            elif action_type == "disable_google_play":
+                self._action_toggle_google_play(True)
+            elif action_type == "enable_google_play":
+                self._action_toggle_google_play(False)
             else:
                 raise ValueError(f"Unknown action type: {action_type}")
         except Exception as exc:
@@ -1689,6 +1803,87 @@ class FleetManager:
             self.state["last_sync_revision"] = revision
             save_json_file(STATE_PATH, self.state)
 
+    def _action_set_smallest_width(self, raw_dp: Any) -> None:
+        try:
+            target_dp = int(str(raw_dp).strip())
+        except (TypeError, ValueError):
+            raise ValueError("Độ rộng nhỏ nhất (dp) phải là số nguyên.")
+        if target_dp < 240 or target_dp > 1600:
+            raise ValueError("Độ rộng nhỏ nhất (dp) phải nằm trong khoảng 240 - 1600.")
+
+        metrics = self._read_display_metrics()
+        w, h = int(metrics.get("width", 0) or 0), int(metrics.get("height", 0) or 0)
+        if w <= 0 or h <= 0:
+            raise RuntimeError("Không đọc được kích thước màn hình (wm size).")
+
+        min_px = min(w, h)
+        target_density = max(72, int(round((min_px * 160.0) / target_dp)))
+        self.set_progress(True, 50, f"ĐANG ĐỔI ĐỘ RỘNG {target_dp} dp ({target_density} dpi)...")
+
+        if self.dry_run:
+            time.sleep(0.2)
+            self.sim_override_density = target_density
+            self.add_log(f"[DRY-RUN] Set smallest width {target_dp} dp (density={target_density} dpi on {w}x{h}).")
+            return
+
+        rc, out, err = self.run_android_cmd(["wm", "density", str(target_density)])
+        if rc != 0:
+            raise RuntimeError(f"wm density failed: {err or out}")
+        actual = self._read_display_metrics()
+        self.add_log(
+            f"Smallest width updated: target={target_dp} dp, density={target_density} dpi, actual={actual.get('smallest_width_dp', target_dp)} dp."
+        )
+
+    def _action_reset_smallest_width(self) -> None:
+        self.set_progress(True, 50, "ĐANG KHÔI PHỤC ĐỘ RỘNG MẶC ĐỊNH...")
+        if self.dry_run:
+            time.sleep(0.2)
+            self.sim_override_density = None
+            self.add_log("[DRY-RUN] Reset display density to physical default.")
+            return
+
+        rc, out, err = self.run_android_cmd(["wm", "density", "reset"])
+        if rc != 0:
+            raise RuntimeError(f"wm density reset failed: {err or out}")
+        actual = self._read_display_metrics()
+        self.add_log(f"Display density reset to default ({actual.get('smallest_width_dp', 0)} dp).")
+
+    def _action_toggle_google_play(self, disable: bool) -> None:
+        verb = "TẮT" if disable else "BẬT"
+        self.set_progress(True, 40, f"ĐANG {verb} GOOGLE PLAY...")
+        if self.dry_run:
+            time.sleep(0.2)
+            for pkg in GOOGLE_PLAY_PKGS:
+                if disable:
+                    self.sim_disabled_pkgs.add(pkg)
+                else:
+                    self.sim_disabled_pkgs.discard(pkg)
+            self.add_log(f"[DRY-RUN] {'Disabled' if disable else 'Enabled'} Google Play Services & Play Store.")
+            return
+
+        installed = self._list_packages_by_flag("-e") | self._list_packages_by_flag("-d")
+        targets = [p for p in GOOGLE_PLAY_PKGS if p in installed]
+        if not targets:
+            self.add_log("Google Play Services / Google Play Store not found on this device.")
+            return
+
+        for idx, pkg in enumerate(targets):
+            self.set_progress(True, 45 + idx * 25, f"ĐANG {verb} {pkg}...")
+            if disable:
+                rc, out, err = self.run_android_cmd(["pm", "disable-user", "--user", "0", pkg])
+                if rc != 0:
+                    rc, out, err = self.run_android_cmd(["pm", "disable", pkg])
+                if rc != 0:
+                    raise RuntimeError(f"Failed disabling {pkg}: {err or out}")
+                self.run_android_cmd(["am", "force-stop", pkg])
+            else:
+                rc, out, err = self.run_android_cmd(["pm", "enable", "--user", "0", pkg])
+                if rc != 0:
+                    rc, out, err = self.run_android_cmd(["pm", "enable", pkg])
+                if rc != 0:
+                    raise RuntimeError(f"Failed enabling {pkg}: {err or out}")
+        self.add_log(f"{'Disabled' if disable else 'Enabled'} Google packages: {', '.join(targets)}.")
+
 
 MANAGER = FleetManager()
 
@@ -1737,6 +1932,8 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
                     "active": MANAGER._active_branch(),
                 },
             )
+        elif route == "/api/system":
+            self._send_json(200, MANAGER.get_system_info())
         else:
             self._send_json(404, {"error": "Not found"})
 
