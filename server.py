@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import queue
+import random
 import re
 import shlex
 import shutil
@@ -35,7 +36,8 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 PKG_RE = re.compile(r"^[a-zA-Z0-9._]+$")
 MAX_LOGS = 200
-DEFAULT_TIMEOUT = 15
+DEFAULT_TIMEOUT = 20
+DEFAULT_DOWNLOAD_THREADS = 3
 GOOGLE_PLAY_PKGS = ("com.google.android.gms", "com.android.vending")
 
 
@@ -177,11 +179,19 @@ class _SlowStreamError(Exception):
 _CONTENT_RANGE_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
 
 
+def _append_query_param(url: str, key: str, value: str) -> str:
+    """Append or replace a single query parameter on a URL cleanly."""
+    parts = urllib.parse.urlsplit(url)
+    pairs = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if k != key]
+    pairs.append((key, value))
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(pairs), parts.fragment))
+
+
 def _open_range(url: str, start: int, end: int, timeout: int):
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "apk-fleet-manager/1.1",
+            "User-Agent": "apk-fleet-manager/1.2",
             "Accept-Encoding": "identity",
             "Range": f"bytes={start}-{end}",
         },
@@ -189,25 +199,38 @@ def _open_range(url: str, start: int, end: int, timeout: int):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def _resolve_range_target(url: str, timeout: int = 15) -> Tuple[str, int]:
-    try:
-        with _open_range(url, 0, 0, timeout) as resp:
-            code = resp.getcode()
+def _resolve_range_target(url: str, timeout: int = 20, max_attempts: int = 3) -> Tuple[str, int]:
+    last_err: Optional[Exception] = None
+    for attempt in range(max_attempts):
+        try:
+            with _open_range(url, 0, 0, timeout) as resp:
+                code = resp.getcode()
+                if code == 200:
+                    raise RangeUnsupportedError("Server returned HTTP 200 instead of 206")
+                if code != 206:
+                    raise RuntimeError(f"HTTP {code} probing remote ZIP")
+                cr = resp.headers.get("Content-Range", "")
+                m = _CONTENT_RANGE_RE.search(cr)
+                if not m:
+                    raise RangeUnsupportedError(f"Missing Content-Range header: {cr}")
+                resp.read(1)
+                return resp.geturl(), int(m.group(1))
+        except RangeUnsupportedError:
+            raise
+        except urllib.error.HTTPError as err:
+            code = err.code
+            err.close()
             if code == 200:
-                raise RangeUnsupportedError("Server returned HTTP 200 instead of 206")
-            if code != 206:
-                raise RuntimeError(f"HTTP {code} probing remote ZIP")
-            cr = resp.headers.get("Content-Range", "")
-            m = _CONTENT_RANGE_RE.search(cr)
-            if not m:
-                raise RangeUnsupportedError(f"Missing Content-Range header: {cr}")
-            resp.read(1)
-            return resp.geturl(), int(m.group(1))
-    except urllib.error.HTTPError as err:
-        err.close()
-        if err.code == 200:
-            raise RangeUnsupportedError("HTTP 200")
-        raise
+                raise RangeUnsupportedError("HTTP 200")
+            last_err = err
+            if code not in (429, 500, 502, 503, 504) or attempt >= max_attempts - 1:
+                raise
+        except Exception as exc:
+            last_err = exc
+            if attempt >= max_attempts - 1:
+                raise
+        time.sleep(min(3.0, 0.4 * (attempt + 1)) + random.uniform(0.1, 0.6))
+    raise last_err or RuntimeError("Failed probing remote ZIP")
 
 
 _CONTENT_RANGE_SPAN_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.IGNORECASE)
@@ -224,18 +247,35 @@ def _verify_content_range(headers, expected_start: int, expected_end: int) -> No
         raise RuntimeError(f"Content-Range mismatch: requested {expected_start}-{expected_end}, got {s1}-{s2}")
 
 
-def _fetch_range_bytes(resolved_url: str, start: int, end: int, timeout: int = 20) -> bytes:
-    with _open_range(resolved_url, start, end, timeout) as resp:
-        if resp.getcode() == 200:
-            raise RangeUnsupportedError("Server returned HTTP 200 for Range request")
-        if resp.getcode() != 206:
-            raise RuntimeError(f"HTTP {resp.getcode()} reading Range {start}-{end}")
-        _verify_content_range(resp.headers, start, end)
-        data = resp.read()
+def _fetch_range_bytes(resolved_url: str, start: int, end: int, timeout: int = 25, max_attempts: int = 3) -> bytes:
     expected = end - start + 1
-    if len(data) != expected:
-        raise EOFError(f"Short Range read: expected {expected}, got {len(data)}")
-    return data
+    last_err: Optional[Exception] = None
+    for attempt in range(max_attempts):
+        try:
+            with _open_range(resolved_url, start, end, timeout) as resp:
+                if resp.getcode() == 200:
+                    raise RangeUnsupportedError("Server returned HTTP 200 for Range request")
+                if resp.getcode() != 206:
+                    raise RuntimeError(f"HTTP {resp.getcode()} reading Range {start}-{end}")
+                _verify_content_range(resp.headers, start, end)
+                data = resp.read()
+            if len(data) != expected:
+                raise EOFError(f"Short Range read: expected {expected}, got {len(data)}")
+            return data
+        except RangeUnsupportedError:
+            raise
+        except urllib.error.HTTPError as err:
+            code = err.code
+            err.close()
+            last_err = err
+            if code not in (429, 500, 502, 503, 504) or attempt >= max_attempts - 1:
+                raise
+        except Exception as exc:
+            last_err = exc
+            if attempt >= max_attempts - 1:
+                raise
+        time.sleep(min(2.5, 0.3 * (attempt + 1)) + random.uniform(0.1, 0.5))
+    raise last_err or RuntimeError("Failed reading Range bytes")
 
 
 def fetch_remote_zip_index(zip_url: str, timeout: int = 15) -> Dict[str, Any]:
@@ -539,12 +579,32 @@ class FleetManager:
         proxy = str(self.config.get("download_proxy", "") or "").strip().rstrip("/")
         return proxy if proxy.startswith("https://") else ""
 
-    def _release_asset_url(self, asset_name: str, use_proxy: bool = True) -> str:
+    def _download_threads(self) -> int:
+        try:
+            val = int(self.config.get("download_threads", DEFAULT_DOWNLOAD_THREADS))
+        except (TypeError, ValueError):
+            val = DEFAULT_DOWNLOAD_THREADS
+        return max(1, min(6, val))
+
+    def _release_asset_url(
+        self,
+        asset_name: str,
+        use_proxy: bool = True,
+        proxy_mode: str = "redirect",
+        refresh: bool = False,
+    ) -> str:
         repo = self._github_repo()
         tag = self._release_tag()
         proxy = self._download_proxy() if use_proxy else ""
         if proxy:
-            return f"{proxy}/releases/{tag}/{asset_name}"
+            url = f"{proxy}/releases/{tag}/{asset_name}"
+            if proxy_mode == "redirect":
+                url = _append_query_param(url, "redirect", "1")
+            elif proxy_mode == "stream":
+                url = _append_query_param(url, "stream", "1")
+            if refresh:
+                url = _append_query_param(url, "refresh", "1")
+            return url
         return f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
 
     def _active_branch(self) -> str:
@@ -560,15 +620,22 @@ class FleetManager:
         repo = self._github_repo()
         if repo and repo != "YOUR_USER/YOUR_REPO":
             raw_url = f"https://raw.githubusercontent.com/{repo}/main/branches.data"
-            try:
-                req = urllib.request.Request(raw_url, headers={"User-Agent": "apk-fleet-manager/1.0"})
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    text = resp.read().decode("utf-8", errors="replace")
-                parsed = parse_branches_text(text)
-                if parsed:
-                    return parsed
-            except (urllib.error.URLError, TimeoutError, ValueError):
-                pass
+            proxy = self._download_proxy()
+            urls = [raw_url]
+            if proxy and repo == "ppcyt-2k/apk-fleet-manager":
+                urls.append(f"{proxy}/raw/main/branches.data")
+            for url in urls:
+                for attempt in range(2):
+                    try:
+                        req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.2"})
+                        with urllib.request.urlopen(req, timeout=8) as resp:
+                            text = resp.read().decode("utf-8", errors="replace")
+                        parsed = parse_branches_text(text)
+                        if parsed:
+                            return parsed
+                    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+                        if attempt == 0:
+                            time.sleep(0.2 + random.uniform(0.05, 0.3))
 
         if BRANCHES_PATH.exists():
             return parse_branches_text(BRANCHES_PATH.read_text(encoding="utf-8", errors="replace"))
@@ -1005,16 +1072,18 @@ class FleetManager:
         tmp_dest.replace(dest)
 
     def _fetch_checksums(self) -> Dict[str, str]:
-        primary = self._release_asset_url("checksums.sha256", use_proxy=True)
+        primary = self._release_asset_url("checksums.sha256", use_proxy=True, proxy_mode="redirect")
         direct = self._release_asset_url("checksums.sha256", use_proxy=False)
         urls = [primary] if primary == direct else [primary, direct]
         for url in urls:
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.0"})
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    return parse_checksums_text(resp.read().decode("utf-8", errors="replace"))
-            except (urllib.error.URLError, TimeoutError):
-                continue
+            for attempt in range(2):
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.2"})
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        return parse_checksums_text(resp.read().decode("utf-8", errors="replace"))
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    if attempt == 0:
+                        time.sleep(0.25 + random.uniform(0.05, 0.4))
         return {}
 
     def _clean_other_branch_apks(self, active_branch: str) -> None:
@@ -1049,10 +1118,11 @@ class FleetManager:
         dest_path: Path,
         expected_sha256: str,
         slot_id: int = 0,
-        threads: int = 5,
+        threads: int = 3,
         on_bytes: Optional[Any] = None,
         resolved_url_hint: str = "",
         fallback_url: str = "",
+        stream_url: str = "",
     ) -> None:
         try:
             self._download_remote_zip_entry_once(
@@ -1066,10 +1136,11 @@ class FleetManager:
                 on_bytes=on_bytes,
                 resolved_url_hint=resolved_url_hint,
                 fallback_url=fallback_url,
+                stream_url=stream_url,
             )
-        except ValueError:
+        except Exception as exc:
             if threads > 1:
-                self.add_log(f"Checksum mismatch for {fname} ({threads} threads); retrying single-thread...")
+                self.add_log(f"Download error for {fname} ({threads} threads: {exc}); retrying single-thread...")
                 self._download_remote_zip_entry_once(
                     zip_url=zip_url,
                     fname=fname,
@@ -1079,8 +1150,9 @@ class FleetManager:
                     slot_id=slot_id,
                     threads=1,
                     on_bytes=on_bytes,
-                    resolved_url_hint=resolved_url_hint,
+                    resolved_url_hint="",
                     fallback_url=fallback_url,
+                    stream_url=stream_url,
                 )
             else:
                 raise
@@ -1093,10 +1165,11 @@ class FleetManager:
         dest_path: Path,
         expected_sha256: str,
         slot_id: int = 0,
-        threads: int = 5,
+        threads: int = 3,
         on_bytes: Optional[Any] = None,
         resolved_url_hint: str = "",
         fallback_url: str = "",
+        stream_url: str = "",
     ) -> None:
         method = int(entry.get("method", 0))
         if method not in (0, 8):
@@ -1105,15 +1178,28 @@ class FleetManager:
         if resolved_url_hint:
             resolved_url = resolved_url_hint
         else:
-            resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
+            try:
+                resolved_url, _ = _resolve_range_target(zip_url, timeout=20)
+            except Exception:
+                alt = stream_url or fallback_url
+                if not alt or alt == zip_url:
+                    raise
+                resolved_url, _ = _resolve_range_target(alt, timeout=20)
 
         offset = int(entry["offset"])
         comp_size = int(entry["comp_size"])
         try:
-            lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=15)
+            lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=20)
         except Exception:
-            resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
-            lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=15)
+            refresh_target = _append_query_param(zip_url, "refresh", "1") if self._download_proxy() and self._download_proxy() in zip_url else zip_url
+            try:
+                resolved_url, _ = _resolve_range_target(refresh_target, timeout=20)
+            except Exception:
+                alt = stream_url or fallback_url
+                if not alt or alt == zip_url:
+                    raise
+                resolved_url, _ = _resolve_range_target(alt, timeout=20)
+            lh = _fetch_range_bytes(resolved_url, offset, offset + 29, timeout=20)
         if len(lh) < 30 or lh[:4] != b"PK\x03\x04":
             raise RuntimeError(f"Invalid ZIP local header for {fname}")
         lh_nlen, lh_elen = struct.unpack_from("<HH", lh, 26)
@@ -1127,6 +1213,7 @@ class FleetManager:
 
         url_lock = threading.Lock()
         primary_url = [resolved_url]
+        stream_url_state = [""]
         direct_url_state = [""]
         prog_lock = threading.Lock()
         downloaded = [0]
@@ -1135,8 +1222,8 @@ class FleetManager:
         start_t = time.monotonic()
 
         CHUNK_BYTES = 4 * 1024 * 1024
-        READ_SIZE = 32768
-        CHUNK_TIMEOUT = 8
+        READ_SIZE = 65536
+        CHUNK_TIMEOUT = 35 if threads <= 1 else 25
 
         try:
             if comp_size == 0:
@@ -1156,29 +1243,52 @@ class FleetManager:
                 for item in chunks:
                     chunk_q.put(item)
 
-                num_workers = 1 if len(chunks) <= 1 else max(1, min(threads, 5, len(chunks)))
+                num_workers = 1 if len(chunks) <= 1 else max(1, min(threads, 6, len(chunks)))
                 use_pwrite = hasattr(os, "pwrite")
                 abort_event = threading.Event()
+                proxy_base = self._download_proxy()
 
-                def refresh_route_url(use_fallback: bool) -> str:
-                    target = fallback_url if (use_fallback and fallback_url) else zip_url
-                    new_url, _ = _resolve_range_target(target, timeout=10)
+                def refresh_route_url(route: str) -> str:
+                    if route == "stream" and stream_url:
+                        target = stream_url
+                    elif route == "direct" and fallback_url:
+                        target = fallback_url
+                    else:
+                        target = _append_query_param(zip_url, "refresh", "1") if (proxy_base and proxy_base in zip_url) else zip_url
+                    new_url, _ = _resolve_range_target(target, timeout=15)
                     with url_lock:
-                        if use_fallback and fallback_url:
+                        if route == "stream" and stream_url:
+                            stream_url_state[0] = new_url
+                        elif route == "direct" and fallback_url:
                             direct_url_state[0] = new_url
                         else:
                             primary_url[0] = new_url
                     return new_url
 
-                def get_route_url(use_fallback: bool) -> str:
-                    if use_fallback and fallback_url:
+                def get_route_url(route: str) -> str:
+                    if route == "stream" and stream_url:
+                        with url_lock:
+                            cached = stream_url_state[0]
+                        return cached if cached else refresh_route_url("stream")
+                    if route == "direct" and fallback_url:
                         with url_lock:
                             cached = direct_url_state[0]
-                        if cached:
-                            return cached
-                        return refresh_route_url(True)
+                        return cached if cached else refresh_route_url("direct")
                     with url_lock:
                         return primary_url[0]
+
+                def pick_route(attempt: int) -> str:
+                    if attempt in (3, 6, 9, 12):
+                        if stream_url:
+                            return "stream"
+                        if fallback_url:
+                            return "direct"
+                    elif attempt in (4, 7, 10, 13):
+                        if fallback_url:
+                            return "direct"
+                        if stream_url:
+                            return "stream"
+                    return "primary"
 
                 def record_bytes(buf: bytes) -> int:
                     n = len(buf)
@@ -1202,25 +1312,25 @@ class FleetManager:
                     done = 0
                     slow_resets = 0
                     last_err: Optional[Exception] = None
-                    max_attempts = 10
+                    max_attempts = 14
                     for attempt in range(max_attempts):
                         if done >= expected_len:
                             return
                         if abort_event.is_set():
                             raise RuntimeError("Aborted")
-                        use_fallback = bool(fallback_url) and (attempt in (2, 4, 6, 8))
+                        route = pick_route(attempt)
                         r_start = data_start + rel_start + done
                         r_end = data_start + rel_start + expected_len - 1
                         try:
-                            cur_url = get_route_url(use_fallback)
+                            cur_url = get_route_url(route)
                             try:
                                 resp = _open_range(cur_url, r_start, r_end, timeout=CHUNK_TIMEOUT)
                             except urllib.error.HTTPError as he:
                                 if he.code in (403, 410, 429, 500, 502, 503, 504):
                                     he.close()
                                     if he.code == 429:
-                                        time.sleep(min(2.0, 0.5 * (attempt + 1)))
-                                    new_url = refresh_route_url(use_fallback)
+                                        time.sleep(min(3.0, 0.5 * (attempt + 1)) + random.uniform(0.1, 0.8))
+                                    new_url = refresh_route_url(route)
                                     resp = _open_range(new_url, r_start, r_end, timeout=CHUNK_TIMEOUT)
                                 else:
                                     raise
@@ -1235,7 +1345,7 @@ class FleetManager:
                                 def stream_into(write_fn: Any) -> None:
                                     nonlocal done, slow_resets
                                     attempt_start = time.monotonic()
-                                    attempt_bytes = 0
+                                    chunk_window: deque = deque()
                                     read1_fn = getattr(resp, "read1", None)
                                     while done < expected_len:
                                         if abort_event.is_set():
@@ -1247,18 +1357,24 @@ class FleetManager:
                                         write_fn(rel_start + done, buf)
                                         n = record_bytes(buf)
                                         done += n
-                                        attempt_bytes += n
-                                        elapsed = time.monotonic() - attempt_start
+                                        now_t = time.monotonic()
+                                        chunk_window.append((now_t, n))
+                                        cutoff_t = now_t - 10.0
+                                        while chunk_window and chunk_window[0][0] < cutoff_t:
+                                            chunk_window.popleft()
+                                        elapsed = now_t - attempt_start
                                         remaining = expected_len - done
-                                        min_bps = (96 * 1024) if slow_resets < 2 else (20 * 1024)
-                                        if remaining > 65536 and (
-                                            (elapsed >= 5.0 and (attempt_bytes / elapsed) < min_bps)
-                                            or (slow_resets < 2 and elapsed >= 22.0)
-                                        ):
-                                            slow_resets += 1
-                                            raise _SlowStreamError(
-                                                f"Slow stream ({attempt_bytes / max(0.1, elapsed) / 1024:.0f} KB/s over {elapsed:.1f}s), resetting connection"
-                                            )
+                                        # Only reset genuinely wedged streams (<20 KB/s over last 10s),
+                                        # allowing healthy 60-150 KB/s transfers under 50-device contention.
+                                        if remaining > 65536 and elapsed >= 12.0:
+                                            win_bytes = sum(x[1] for x in chunk_window)
+                                            win_span = max(1.0, min(10.0, now_t - chunk_window[0][0]) if chunk_window else elapsed)
+                                            win_bps = win_bytes / win_span
+                                            if win_bps < (20 * 1024):
+                                                slow_resets += 1
+                                                raise _SlowStreamError(
+                                                    f"Slow stream ({win_bps / 1024:.0f} KB/s over {win_span:.1f}s), resetting connection"
+                                                )
 
                                 if use_pwrite:
                                     fd = os.open(str(raw_part), os.O_RDWR)
@@ -1290,17 +1406,18 @@ class FleetManager:
                         except _SlowStreamError as exc:
                             last_err = exc
                             if attempt < max_attempts - 1:
-                                time.sleep(0.15)
+                                time.sleep(0.2 + random.uniform(0.05, 0.4))
                             continue
                         except Exception as exc:
                             last_err = exc
                             if attempt >= 1:
                                 try:
-                                    refresh_route_url(use_fallback)
+                                    refresh_route_url(route)
                                 except Exception:
                                     pass
                         if attempt < max_attempts - 1:
-                            time.sleep(min(1.5, 0.25 * (attempt + 1)))
+                            backoff = min(6.0, 0.35 * (1.35 ** min(attempt, 8)))
+                            time.sleep(backoff + random.uniform(0.1, 0.7))
                     raise last_err or RuntimeError("Failed Range chunk download")
 
                 def worker_loop() -> None:
@@ -1360,7 +1477,8 @@ class FleetManager:
             raise ValueError("github_repo is still set to YOUR_USER/YOUR_REPO in config.json")
 
         zip_name = f"{branch}.zip"
-        primary_url = self._release_asset_url(zip_name, use_proxy=True)
+        primary_url = self._release_asset_url(zip_name, use_proxy=True, proxy_mode="redirect")
+        stream_url = self._release_asset_url(zip_name, use_proxy=True, proxy_mode="stream")
         direct_url = self._release_asset_url(zip_name, use_proxy=False)
         active_url = primary_url
         zip_path = CACHE_DIR / zip_name
@@ -1368,17 +1486,21 @@ class FleetManager:
 
         self._clean_other_branch_apks(branch)
 
-        self.add_log(f"Reading index for {branch} (HTTP Range via {'CF proxy' if primary_url != direct_url else 'GitHub'})...")
+        self.add_log(f"Reading index for {branch} (HTTP Range via {'CF proxy->CDN' if primary_url != direct_url else 'GitHub'})...")
         self.set_progress(True, 20, f"ĐANG ĐỌC MỤC LỤC {branch}")
         try:
             try:
-                idx = fetch_remote_zip_index(primary_url, timeout=15)
+                idx = fetch_remote_zip_index(primary_url, timeout=20)
             except Exception as proxy_err:
                 if primary_url == direct_url:
                     raise
-                self.add_log(f"Proxy index error ({proxy_err}); falling back to GitHub direct...")
-                active_url = direct_url
-                idx = fetch_remote_zip_index(direct_url, timeout=15)
+                self.add_log(f"Proxy redirect index error ({proxy_err}); trying proxy stream / GitHub direct...")
+                try:
+                    active_url = stream_url
+                    idx = fetch_remote_zip_index(stream_url, timeout=20)
+                except Exception:
+                    active_url = direct_url
+                    idx = fetch_remote_zip_index(direct_url, timeout=20)
             extract_dir.mkdir(parents=True, exist_ok=True)
             save_json_file(
                 extract_dir / "remote_index.json",
@@ -1552,39 +1674,27 @@ class FleetManager:
                 raise ValueError(f"{apk_name} not found in remote_index.json for branch '{branch}'.")
             direct_url = self._release_asset_url(f"{branch}.zip", use_proxy=False)
             if self._download_proxy():
-                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=True)
+                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=True, proxy_mode="redirect")
+                stream_url = self._release_asset_url(f"{branch}.zip", use_proxy=True, proxy_mode="stream")
             else:
                 zip_url = str(ridx_cache.get("zip_url") or direct_url)
+                stream_url = ""
             self.add_log(f"Downloading {apk_name} on-demand ({threads} threads)...")
             fallback_arg = direct_url if zip_url != direct_url else ""
-            try:
-                self._download_remote_zip_entry(
-                    zip_url=zip_url,
-                    fname=apk_name,
-                    entry=entry,
-                    dest_path=apk_path,
-                    expected_sha256=exp_sha,
-                    slot_id=int(slot["id"]),
-                    threads=threads,
-                    on_bytes=on_bytes,
-                    resolved_url_hint=resolved_url_hint,
-                    fallback_url=fallback_arg,
-                )
-            except Exception as dl_err:
-                if zip_url == direct_url:
-                    raise
-                self.add_log(f"Proxy stream failed for {apk_name} ({dl_err}); retrying via GitHub direct...")
-                self._download_remote_zip_entry(
-                    zip_url=direct_url,
-                    fname=apk_name,
-                    entry=entry,
-                    dest_path=apk_path,
-                    expected_sha256=exp_sha,
-                    slot_id=int(slot["id"]),
-                    threads=threads,
-                    on_bytes=on_bytes,
-                    resolved_url_hint="",
-                )
+            stream_arg = stream_url if (stream_url and stream_url != zip_url) else ""
+            self._download_remote_zip_entry(
+                zip_url=zip_url,
+                fname=apk_name,
+                entry=entry,
+                dest_path=apk_path,
+                expected_sha256=exp_sha,
+                slot_id=int(slot["id"]),
+                threads=threads,
+                on_bytes=on_bytes,
+                resolved_url_hint=resolved_url_hint,
+                fallback_url=fallback_arg,
+                stream_url=stream_arg,
+            )
             extracted_pkg = extract_apk_package_name(apk_path)
             if extracted_pkg:
                 self._update_pkg_cache_entry(branch_dir, apk_name, extracted_pkg)
@@ -1674,7 +1784,8 @@ class FleetManager:
         self.add_log(f"Slot #{slot['id']} ({pkg}) installed successfully.")
 
     def _install_slot(self, slot: Dict[str, Any]) -> None:
-        apk_path = self._resolve_slot_apk(slot, threads=5, on_bytes=None)
+        single_threads = min(4, max(2, self._download_threads() + 1))
+        apk_path = self._resolve_slot_apk(slot, threads=single_threads, on_bytes=None)
         self._install_slot_file(slot, apk_path)
 
     def _deploy_slots_parallel(self, targets: List[Dict[str, Any]], label_prefix: str) -> None:
@@ -1684,7 +1795,7 @@ class FleetManager:
 
         total_count = len(targets)
         max_parallel_files = 1
-        per_file_threads = 5
+        per_file_threads = self._download_threads()
         total_bytes = sum(int(s.get("expected_size", 0) or 0) for s in targets if not s.get("downloaded"))
 
         shared_resolved_url = ""
@@ -1692,7 +1803,7 @@ class FleetManager:
         if branch and BRANCH_RE.match(branch):
             ridx_path = CACHE_DIR / branch / "remote_index.json"
             if self._download_proxy():
-                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=True)
+                zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=True, proxy_mode="redirect")
             else:
                 zip_url = self._release_asset_url(f"{branch}.zip", use_proxy=False)
                 if ridx_path.is_file():
@@ -1703,7 +1814,7 @@ class FleetManager:
                     except ValueError:
                         pass
             try:
-                shared_resolved_url, _ = _resolve_range_target(zip_url, timeout=10)
+                shared_resolved_url, _ = _resolve_range_target(zip_url, timeout=15)
             except Exception:
                 shared_resolved_url = ""
 
@@ -1901,10 +2012,28 @@ class FleetManager:
             raise ValueError("github_repo is not configured.")
 
         url = f"https://raw.githubusercontent.com/{repo}/main/desired_state.json"
+        proxy = self._download_proxy()
+        urls = [url]
+        if proxy and repo == "ppcyt-2k/apk-fleet-manager":
+            urls.append(f"{proxy}/raw/main/desired_state.json")
         self.set_progress(True, 15, "SYNCING desired_state.json")
-        req = urllib.request.Request(url, headers={"User-Agent": "apk-fleet-manager/1.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            desired = json.loads(resp.read().decode("utf-8", errors="replace"))
+        desired = None
+        last_exc: Optional[Exception] = None
+        for cand_url in urls:
+            for attempt in range(2):
+                try:
+                    req = urllib.request.Request(cand_url, headers={"User-Agent": "apk-fleet-manager/1.2"})
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        desired = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        time.sleep(0.2 + random.uniform(0.05, 0.3))
+            if desired is not None:
+                break
+        if desired is None:
+            raise last_exc or RuntimeError("Failed fetching desired_state.json")
 
         target_branch = str(desired.get("branch", "")).strip()
         revision = int(desired.get("revision", 0))
