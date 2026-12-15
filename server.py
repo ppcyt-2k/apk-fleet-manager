@@ -589,6 +589,32 @@ class FleetManager:
         )
         return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
+    def run_android_cmd_with_stdin(
+        self, args: List[str], stdin_path: Path, timeout: int = 180
+    ) -> Tuple[int, str, str]:
+        """Run Android CLI command reading binary stdin directly from a file."""
+        if self.dry_run:
+            return 0, "", ""
+
+        use_su = bool(self.config.get("use_su", True))
+        if use_su and shutil.which("su"):
+            quoted = " ".join(shlex.quote(a) for a in args)
+            cmd = ["su", "-c", quoted]
+        else:
+            cmd = args
+
+        with stdin_path.open("rb") as f:
+            proc = subprocess.run(
+                cmd,
+                stdin=f,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+            )
+        out = proc.stdout.decode("utf-8", errors="replace").strip()
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        return proc.returncode, out, err
+
     def list_installed_packages(self) -> Set[str]:
         if self.dry_run:
             return set(self.sim_installed)
@@ -1551,23 +1577,65 @@ class FleetManager:
                 return f"pm install failed: {raw_msg} (File APK đã tải khớp 100% CRC-32/SHA-256 — lỗi do bản thân file APK gốc bị hỏng chữ ký Android v3, cần kiểm tra hoặc thay file APK gốc.)"
             return f"pm install failed: {raw_msg}"
 
-        use_su = bool(self.config.get("use_su", True)) and bool(shutil.which("su"))
-        if use_su:
+        def combine_out(out: str, err: str) -> str:
+            return "\n".join(x for x in (err, out) if x).strip()
+
+        def is_pm_success(rc: int, combined: str) -> bool:
+            return rc == 0 and "Failure [" not in combined
+
+        def resolve_conflict_pkg(combined: str) -> str:
+            m = re.search(r"Package\s+([a-zA-Z0-9._]+)\s+signatures", combined)
+            if m and PKG_RE.match(m.group(1)):
+                return m.group(1)
+            real_pkg = extract_apk_package_name(apk_path)
+            if real_pkg and PKG_RE.match(real_pkg):
+                return real_pkg
+            if PKG_RE.match(pkg) and not pkg.startswith("chua-tai."):
+                return pkg
+            return ""
+
+        apk_size = apk_path.stat().st_size
+
+        def attempt_stream_install() -> Tuple[bool, str]:
+            rc, out, err = self.run_android_cmd_with_stdin(["pm", "install", "-r", "-S", str(apk_size)], apk_path)
+            combined = combine_out(out, err)
+            return is_pm_success(rc, combined), combined
+
+        def attempt_tmp_install() -> Tuple[bool, str]:
             tmp_apk = f"/data/local/tmp/apk_fleet_{slot['id']}.apk"
             try:
                 rc, out, err = self.run_android_cmd(["cp", str(apk_path), tmp_apk])
                 if rc != 0:
-                    raise RuntimeError(f"Failed copying APK to tmp: {err or out}")
+                    return False, f"Failed copying APK to tmp: {combine_out(out, err)}"
                 self.run_android_cmd(["chmod", "644", tmp_apk])
+                self.run_android_cmd(["chcon", "u:object_r:shell_data_file:s0", tmp_apk])
                 rc, out, err = self.run_android_cmd(["pm", "install", "-r", tmp_apk])
-                if rc != 0:
-                    raise RuntimeError(format_pm_error(err or out))
+                combined = combine_out(out, err)
+                return is_pm_success(rc, combined), combined
             finally:
                 self.run_android_cmd(["rm", "-f", tmp_apk])
-        else:
-            rc, out, err = self.run_android_cmd(["pm", "install", "-r", str(apk_path)])
-            if rc != 0:
-                raise RuntimeError(format_pm_error(err or out))
+
+        use_stream = True
+        ok, combined = attempt_stream_install()
+        if not ok and ("Unknown option" in combined or "unknown option" in combined):
+            use_stream = False
+            ok, combined = attempt_tmp_install()
+
+        if not ok and (
+            "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in combined
+            or "signatures do not match" in combined
+            or "INSTALL_FAILED_VERSION_DOWNGRADE" in combined
+        ):
+            conflict_pkg = resolve_conflict_pkg(combined)
+            if conflict_pkg:
+                self.add_log(
+                    f"Slot #{slot['id']} ({conflict_pkg}) differs from installed signature/version; uninstalling old build and reinstalling..."
+                )
+                self.run_android_cmd(["pm", "uninstall", conflict_pkg])
+                ok, combined = attempt_stream_install() if use_stream else attempt_tmp_install()
+
+        if not ok:
+            raise RuntimeError(format_pm_error(combined))
 
         self.add_log(f"Slot #{slot['id']} ({pkg}) installed successfully.")
 
