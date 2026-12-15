@@ -44,6 +44,12 @@ def natural_sort_key(text: str) -> List[Any]:
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", text)]
 
 
+def is_ignored_apk_name(name: str) -> bool:
+    """Ignore hidden/temp APK artifacts (e.g. .unsigned_*.apk, .aligned_*.apk, ._*.apk)."""
+    leaf = str(name or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return (not leaf) or leaf.startswith(".")
+
+
 def load_json_file(path: Path, default: Dict[str, Any]) -> Dict[str, Any]:
     """Load JSON object from file or return default if missing."""
     if not path.exists():
@@ -760,9 +766,18 @@ class FleetManager:
         if manifest_path.exists():
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                raw_slots = manifest.get("slots", [])
+                filtered_items: List[Dict[str, Any]] = []
+                skipped_hidden = False
+                for item in raw_slots:
+                    fname = str(item["file"])
+                    if is_ignored_apk_name(fname):
+                        skipped_hidden = True
+                        continue
+                    filtered_items.append(item)
                 mapping: Dict[int, Dict[str, Any]] = {}
-                for item in manifest.get("slots", []):
-                    sid = int(item["id"])
+                for seq_idx, item in enumerate(filtered_items, start=1):
+                    sid = seq_idx if skipped_hidden else int(item["id"])
                     fname = str(item["file"])
                     mapping[sid] = {
                         "file": fname,
@@ -775,7 +790,10 @@ class FleetManager:
                 pass
 
         apks = sorted(
-            [p.name for p in branch_dir.iterdir() if p.is_file() and p.suffix.lower() == ".apk"],
+            [
+                p.name for p in branch_dir.iterdir()
+                if p.is_file() and p.suffix.lower() == ".apk" and not is_ignored_apk_name(p.name)
+            ],
             key=natural_sort_key,
         )
         return {idx + 1: {"file": name, "size": 0, "sha256": ""} for idx, name in enumerate(apks)}
@@ -1372,13 +1390,30 @@ class FleetManager:
                 try:
                     parsed = json.loads(idx["manifest_json"])
                     if isinstance(parsed, dict) and isinstance(parsed.get("slots"), list):
-                        manifest_obj = parsed
+                        clean_slots: List[Dict[str, Any]] = []
+                        for item in parsed["slots"]:
+                            if not isinstance(item, dict):
+                                continue
+                            fn = str(item.get("file", "") or "")
+                            if is_ignored_apk_name(fn):
+                                continue
+                            clean_item = dict(item)
+                            clean_item["id"] = len(clean_slots) + 1
+                            clean_slots.append(clean_item)
+                        if clean_slots:
+                            parsed["slots"] = clean_slots
+                            manifest_obj = parsed
                 except ValueError:
                     manifest_obj = None
 
             if manifest_obj is None:
                 apk_names = sorted(
-                    [k for k in idx["entries"].keys() if k.lower().endswith(".apk") and "/" not in k],
+                    [
+                        k for k in idx["entries"].keys()
+                        if k.lower().endswith(".apk")
+                        and "/" not in k
+                        and not is_ignored_apk_name(k)
+                    ],
                     key=natural_sort_key,
                 )
                 if not apk_names:
@@ -1388,6 +1423,7 @@ class FleetManager:
                             if k.lower().endswith(".apk")
                             and not k.startswith("__MACOSX/")
                             and ".." not in k.split("/")
+                            and not is_ignored_apk_name(k)
                         ],
                         key=lambda k: natural_sort_key(k.rsplit("/", 1)[-1]),
                     )
