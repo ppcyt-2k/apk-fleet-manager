@@ -1594,7 +1594,7 @@ class FleetManager:
         apk_size = apk_path.stat().st_size
 
         def attempt_stream_install() -> Tuple[bool, str]:
-            shell_cmd = f"pm install -r -S {apk_size} < {shlex.quote(str(apk_path))}"
+            shell_cmd = f"cat {shlex.quote(str(apk_path))} | pm install -r -S {apk_size}"
             rc, out, err = self.run_android_shell(shell_cmd, timeout=180)
             combined = combine_out(out, err)
             return is_pm_success(rc, combined), combined
