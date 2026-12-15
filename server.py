@@ -589,28 +589,25 @@ class FleetManager:
         )
         return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
-    def run_android_cmd_with_stdin(
-        self, args: List[str], stdin_path: Path, timeout: int = 180
+    def run_android_shell(
+        self, shell_cmd: str, timeout: int = 180
     ) -> Tuple[int, str, str]:
-        """Run Android CLI command reading binary stdin directly from a file."""
+        """Run a shell command inside su -c (or sh -c) without external binary stdin relay."""
         if self.dry_run:
             return 0, "", ""
 
         use_su = bool(self.config.get("use_su", True))
         if use_su and shutil.which("su"):
-            quoted = " ".join(shlex.quote(a) for a in args)
-            cmd = ["su", "-c", quoted]
+            cmd = ["su", "-c", shell_cmd]
         else:
-            cmd = args
+            cmd = ["sh", "-c", shell_cmd]
 
-        with stdin_path.open("rb") as f:
-            proc = subprocess.run(
-                cmd,
-                stdin=f,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=timeout,
-            )
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
         out = proc.stdout.decode("utf-8", errors="replace").strip()
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         return proc.returncode, out, err
@@ -1597,7 +1594,8 @@ class FleetManager:
         apk_size = apk_path.stat().st_size
 
         def attempt_stream_install() -> Tuple[bool, str]:
-            rc, out, err = self.run_android_cmd_with_stdin(["pm", "install", "-r", "-S", str(apk_size)], apk_path)
+            shell_cmd = f"pm install -r -S {apk_size} < {shlex.quote(str(apk_path))}"
+            rc, out, err = self.run_android_shell(shell_cmd, timeout=180)
             combined = combine_out(out, err)
             return is_pm_success(rc, combined), combined
 
